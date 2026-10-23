@@ -1,0 +1,191 @@
+category,query,relevant
+visual,snowy landscape,snow
+visual,underwater,underwater
+visual,desert with sand dunes,desert
+visual,beach at sunset,beach & sunset
+visual,nighttime,night
+visual,big group of players posing together,group_photo
+visual,riding a dragon,riding_dragon
+visual,someone fishing,fishing
+visual,cozy living room,house_interior
+visual,fire and lava,fire_lava
+visual,a wedding,wedding
+visual,a cat,cat
+visual,a dog,dog
+visual,pizza,food
+visual,forest,forest
+visual,huge crowd of people,crowd
+visual,ghostly angel at a graveyard,spirit_healer
+visual,flying through the sky,flying
+visual,couple kissing,"ids:ffxiv-wedding-01,ffxiv-wedding-03"
+visual,real photo,real_photo
+visual,city at night,city & night
+visual,giant boss monster,boss
+visual,dead character,dead
+visual,outer space nebula,space
+visual,top-down isometric view,isometric
+ui,damage meter,damage_meter
+ui,achievement popup,achievement
+ui,item tooltip,item_tooltip
+ui,loot window,loot | loot_window
+ui,character creation screen,char_creation
+ui,chat log,chat_focus
+ui,party finder,party_finder
+ui,mythic plus dungeon completed,mplus_complete
+ui,duty complete screen,duty_complete
+ui,crafting window,crafting
+ui,website with raid logs,website_logs
+ui,screenshot full of UI and action bars,hud
+ui,npc dialogue box,dialogue
+ui,addon settings window,addon_ui | addon_settings
+ui,raid boss fight in progress,raid_combat
+ui,pvp arena,arena | pvp
+ui,inventory bags,inventory
+ui,character sheet with gear,character_sheet
+ui,cutscene,cutscene | cinematic
+entity,stormwind,stormwind
+entity,orgrimmar,orgrimmar
+entity,dalaran,dalaran
+entity,valdrakken,valdrakken
+entity,icecrown citadel,icecrown_citadel
+entity,lich king,lich_king
+entity,illidan,illidan
+entity,ragnaros,ragnaros
+entity,deathwing,deathwing
+entity,onyxia,onyxia
+entity,sylvanas,sylvanas
+entity,murloc,murloc
+entity,gnome,gnome
+entity,tauren,tauren
+entity,orc,orc
+entity,tanaris,tanaris
+entity,dracthyr,dracthyr
+entity,blood elf,blood_elf
+entity,limsa lominsa,limsa
+entity,gridania,gridania
+entity,ul'dah,uldah
+entity,ishgard,ishgard
+entity,old sharlayan,old_sharlayan
+entity,tuliyollal,tuliyollal
+entity,crystarium,crystarium
+entity,gold saucer,gold_saucer
+entity,chocobo,chocobo
+entity,moogle,moogle
+entity,cactuar,cactuar
+entity,bahamut,bahamut
+entity,titan,titan
+entity,ifrit,ifrit
+entity,lalafell,lalafell
+entity,miqo'te,miqote
+entity,viera,viera
+entity,hrothgar,hrothgar
+entity,au ra,au_ra
+entity,alphinaud and alisaie,alphinaud | alisaie
+entity,y'shtola,yshtola
+entity,emet-selch,emet_selch
+entity,g'raha tia,graha_tia
+entity,costa del sol,costa_del_sol
+game,world of warcraft,game:wow
+game,final fantasy xiv,game:ffxiv
+game,wow classic,classic
+game,elden ring,elden_ring
+game,guild wars 2,guild_wars_2
+game,minecraft,minecraft
+game,genshin impact,genshin_impact
+game,diablo 4,diablo_4
+jargon,transmog,outfit_showcase & game:wow
+jargon,glam,outfit_showcase & game:ffxiv
+jargon,gpose,gpose
+jargon,parse,damage_meter | website_logs
+jargon,timed key,mplus_complete
+jargon,pf listing,party_finder
+jargon,raid wipe,wipe
+jargon,kill shot,raid_kill
+jargon,savage clear,raid_kill & game:ffxiv
+jargon,dragonriding,riding_dragon & game:wow
+jargon,lala,lalafell
+jargon,hardcore death,hardcore_death
+jargon,housing,housing
+known_item,guy riding a motorcycle mount,ids:wow-mount-04
+known_item,murlocs with knives in a field of flowers,ids:wow-murloc-01
+known_item,lalafell with fox ears in a black dress with roses,ids:ffxiv-gpose-07
+known_item,catgirl falling upside down from the sky,ids:ffxiv-gpose-05
+known_item,au ra girls in matching dresses in a wheat field,"ids:ffxiv-aura-01,ffxiv-aura-03"
+known_item,bride and groom kissing inside a stained glass window,ids:ffxiv-wedding-01
+known_item,huge crowd in orgrimmar waiting for the world buff,ids:wow-classic-06
+known_item,tauren that died to a boar at level 4,ids:wow-hardcore-01
+known_item,fat chocobo with a lalafell dangling a carrot,ids:ffxiv-chocobo-02
+known_item,chocobo kicking a barrel that explodes,ids:ffxiv-chocobo-06
+known_item,gold saucer slot machine,ids:ffxiv-goldsaucer-03
+known_item,hamster on the table in a japanese style room,ids:ffxiv-housing-09
+known_item,person floating above a spiral galaxy,ids:ffxiv-gpose-12
+known_item,riding a spear through space at warp speed,ids:ffxiv-gpose-06
+known_item,everyone in their underwear sitting on a bench in limsa,ids:ffxiv-limsa-03
+known_item,illidan in front of the full moon,ids:wow-illidan-05
+known_item,goblin town in the desert by the sea,ids:wow-desert-02
+known_item,stormwind canal with the cathedral spire,ids:wow-stormwind-02
+known_item,guild lined up on drakes on a bridge,ids:wow-raidkill-05
+known_item,customizing a night elf house at night,ids:wow-housing-03
+known_item,deathwing flying over a goblin town,ids:wow-deathwing-04
+known_item,dark knight posing in front of a nebula,ids:ffxiv-gpose-03
+known_item,white mage standing in the snow in ishgard,ids:ffxiv-snow-04
+known_item,astrologian with floating tarot cards,ids:ffxiv-glamour-04
+known_item,lady in a pirate hat with a rifle,ids:ffxiv-glamour-09
+known_item,white puppy lying on a wooden deck,ids:other-photo-dog-02
+known_item,minecraft cherry trees at sunset,ids:other-minecraft-01
+known_item,naga sitting in a giant clam shell underwater,ids:wow-underwater-01
+known_item,wedding guests waving glowsticks,ids:ffxiv-wedding-02
+known_item,dancing with cactuars in the desert,ids:ffxiv-cactuar-01
+known_item,three lion people in matching black outfits,ids:ffxiv-hrothgar-03
+known_item,lich king sitting on the frozen throne,"ids:wow-lichking2-01,wow-lichking2-03,wow-arthas-01"
+known_item,pink rocket mount in a dark alley,ids:wow-wipe-03
+known_item,eight people in matching purple flaming armor in the snow,ids:ffxiv-raidfight-08
+known_item,two people floating on their backs in the water,ids:ffxiv-beach-03
+text,champion of the vulpera achievement,ids:wow-achievement-02
+text,5000 daily quests,ids:wow-achievement-04
+text,ahead of the curve raszageth,ids:wow-raidkill-02
+text,storming the citadel deathbringer saurfang,ids:wow-raidkill-06
+text,gruul the dragonkiller kill,ids:wow-raidkill-04
+text,greenskin's waterlogged wristcuffs,ids:wow-raidkill-07
+text,skyreach timed +1,ids:wow-mplus-01
+text,windrunner spire key,ids:wow-mplus-02
+text,pit of saron keystone,ids:wow-mplus-05
+text,maisara caverns,ids:wow-mplus-04
+text,teron gorefiend,ids:wow-raidkill-10
+text,interrupt dathea stormlash,ids:wow-raidfight-09
+text,general kaal,ids:wow-ui-02
+text,master angler of azeroth,ids:wow-fishing-02
+text,archavon the stone watcher,ids:wow-wipe-02
+text,rend will drop in 6 seconds,ids:wow-classic-06
+text,let me in,ids:wow-chat-02
+text,why are warriors terrible shopkeepers,ids:wow-chat-03
+text,thunderfury and shadowmourne tooltips,ids:wow-legendary-06
+text,zenith blazing dreamheart loot roll,ids:wow-legendary-02
+text,tkar warcraft logs tarren mill,ids:wow-wcl-02
+text,themis savage wipes,ids:ffxiv-clearparty-08
+text,hephaistos ii savage fflogs,ids:ffxiv-fflogs-01
+text,king thordan dps,ids:ffxiv-dpsmeter-02
+text,valigarmanda rdps meter,ids:ffxiv-dpsmeter-04
+text,hegemone,ids:ffxiv-raidfight-09
+text,azeyma heat above flames below,ids:ffxiv-raidfight-10
+text,seeking submissive elezen,ids:ffxiv-partyfinder-02
+text,not enough mp,ids:ffxiv-primal-03
+text,none of that cheek or i will take you across my knee,ids:ffxiv-yshtola-01
+text,q continuum ascians theory,ids:ffxiv-chat-04
+text,home alone playing final fantasy on valentine's,ids:ffxiv-chat-02
+text,facet fishing rod trial synthesis,ids:ffxiv-crafting-01
+text,dragonsung raising hammer,ids:ffxiv-crafting-03
+text,discuss the water features,ids:ffxiv-sharlayan-03
+text,mount ordeals extreme party finder,ids:ffxiv-partyfinder-01
+text,the epic of alexander ultimate,ids:ffxiv-partyfinder-04
+text,give you enough gold for a wow token,ids:wow-chat-01
+text,deathlog elwynn forest,ids:wow-hardcore-03
+text,house dashboard cosma's house,ids:wow-housing-05
+text,housing is here,ids:wow-housing-02
+text,arcade achievements,ids:wow-achievement-06
+text,elvui installation,"ids:wow-ui-01,wow-ui-05"
+text,mythic plus loot table,ids:wow-legendary-05
+text,lord of the dance,ids:ffxiv-goldsaucer-01
+text,you could already be a winner,ids:ffxiv-chat-01
+text,the manderville gold saucer,ids:ffxiv-goldsaucer-02
+text,the moogle's paw,ids:ffxiv-goldsaucer-04
