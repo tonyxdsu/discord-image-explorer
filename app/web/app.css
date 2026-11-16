@@ -1,0 +1,306 @@
+:root {
+  --bg: #111214;
+  --surface: #1a1b1f;
+  --raised: #25272c;
+  --raised-hover: #2e3036;
+  --line: #2a2c31;
+  --text: #e8e9ec;
+  --muted: #9a9fa8;
+  --accent: #8ab4f8;
+  --gap: 4px;
+  /* The row height tiles aim for. A row's tiles then grow together until they fill its
+     width, by up to a third, so this gives four to five rows a window: about 20 images. */
+  --row: clamp(150px, 20vh, 240px);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html { background: var(--bg); }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+body.viewing { overflow: hidden; }
+
+.icon {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+button { font: inherit; color: inherit; }
+
+.plain {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.plain:hover { background: var(--raised-hover); color: var(--text); }
+[hidden] { display: none !important; }
+
+/* ------------------------------------------------------------------ top bar */
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 680px) 1fr;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 20px;
+  background: var(--bg);
+}
+.bar.scrolled { box-shadow: 0 1px 0 var(--line), 0 6px 16px rgb(0 0 0 / 35%); }
+
+.search {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 46px;
+  padding: 0 8px 0 18px;
+  border-radius: 23px;
+  background: var(--raised);
+  color: var(--muted);
+  cursor: text;
+  transition: background-color .12s, box-shadow .12s;
+}
+.search:hover { background: var(--raised-hover); }
+.search:focus-within {
+  background: var(--raised-hover);
+  color: var(--text);
+  box-shadow: 0 0 0 1.5px rgb(138 180 248 / 40%);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+.search input::placeholder { color: var(--muted); }
+
+.status {
+  grid-column: 3;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.status.problem { color: #f2b8b5; }
+
+/* ------------------------------------------------------------------ the grid */
+
+main { padding: 4px 20px 0; }
+
+.month {
+  margin: 22px 2px 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+main > section:first-child .month { margin-top: 6px; }
+
+/* Rows of equal height that keep each image's proportions. Every tile asks for the width its
+   proportions give it at the row height, and grows in proportion to that width, so the tiles
+   of a row end up equally tall and fill it exactly. The invisible last item takes up the
+   slack in the final row, which would otherwise stretch its few images. */
+.grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--gap);
+}
+.grid::after {
+  content: "";
+  flex-grow: 1000000000;
+}
+.tile {
+  position: relative;
+  flex-grow: calc(var(--ratio) * 100);
+  flex-basis: calc(var(--ratio) * var(--row));
+  aspect-ratio: var(--ratio);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface);
+  cursor: zoom-in;
+}
+.tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity .2s, filter .12s;
+}
+.tile img.loaded { opacity: 1; }
+.tile.whole img { object-fit: contain; }
+.tile:hover img { filter: brightness(1.12); }
+.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tile .badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 65%);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+
+#more { height: 48px; }
+
+.empty {
+  max-width: 520px;
+  margin: 18vh auto 0;
+  padding: 0 20px;
+  text-align: center;
+  color: var(--muted);
+}
+.empty h1 { margin: 0 0 8px; color: var(--text); font-size: 22px; font-weight: 600; }
+.empty code {
+  display: inline-block;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text);
+  font: 13px Consolas, monospace;
+  user-select: all;
+}
+
+/* ------------------------------------------------------------------ the large view */
+
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  background: #0a0b0c;
+  animation: appear .12s ease-out;
+}
+@keyframes appear { from { opacity: 0; } }
+
+.stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 20px 72px;
+  cursor: zoom-out;
+}
+.stage img {
+  /* Fills the stage but never grows past the image's own size, which the script sets. */
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: default;
+}
+
+.round {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(40 42 47 / 70%);
+  cursor: pointer;
+  transition: background-color .12s;
+}
+.round:hover { background: rgb(64 67 74 / 90%); }
+.round:disabled { opacity: 0; pointer-events: none; }
+.close { top: 16px; left: 16px; }
+.previous { left: 16px; top: calc(50% - 22px); }
+.next { right: 16px; top: calc(50% - 22px); }
+
+.details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 28px 24px;
+  overflow-y: auto;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.details h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.details time { color: var(--muted); }
+.rank { margin: 0 0 10px; color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.text { margin: 14px 0 0; font-size: 15px; white-space: pre-wrap; }
+.details dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  margin: 22px 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.details dt { color: var(--muted); }
+.details dd { margin: 0; }
+
+.button {
+  display: block;
+  margin-top: 8px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--accent);
+  color: #0b1b33;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: filter .12s, background-color .12s;
+}
+.button:hover { filter: brightness(1.08); }
+.button.quiet { background: var(--raised); color: var(--text); }
+.button.quiet:hover { background: var(--raised-hover); filter: none; }
+.button.done, .button.done:hover { background: none; color: var(--muted); cursor: default; filter: none; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.search input:focus-visible { outline: 0; }
+
+@media (max-width: 860px) {
+  .bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .search { grid-column: 1; }
+  .status { grid-column: 2; }
+  .viewer { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+  .stage { padding: 16px 16px; }
+  .details { max-height: 42vh; border-left: 0; border-top: 1px solid var(--line); }
+}

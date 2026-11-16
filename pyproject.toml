@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "discord-image-explorer"
+version = "0.1.0"
+description = "Browse and semantically search the images in your own Discord chats, locally."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    # Engine. Install a CUDA build of torch first; PyPI's Windows wheel is CPU-only.
+    "torch",
+    "open_clip_torch>=3.3",
+    "rapidocr>=3.10",
+    "onnxruntime",
+    "rank_bm25",
+    "numpy",
+    "pillow",
+    # Interface: a local web server shown in the app's own window.
+    "fastapi",
+    "uvicorn",
+    "pywebview>=6.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+# A GUI script: pip writes Scripts\discord-image-explorer.exe, which starts the app through
+# pythonw, so no console window appears.
+[project.gui-scripts]
+discord-image-explorer = "app.__main__:launch"
+
+[tool.setuptools]
+packages = ["app"]
+
+[tool.setuptools.package-data]
+app = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# No .pytest_cache folder in the repository.
+addopts = "-p no:cacheprovider"
