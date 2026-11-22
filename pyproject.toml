@@ -21,6 +21,8 @@ dependencies = [
     "fastapi",
     "uvicorn",
     "pywebview>=6.2",
+    # Fetch from Discord: speaks Microsoft Edge's remote-control interface.
+    "websocket-client",
 ]
 
 [project.optional-dependencies]
