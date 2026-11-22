@@ -2,13 +2,17 @@
 
     python -m app index <export folder> [--data-dir DIR]
     python -m app serve [--data-dir DIR] [--dev] [--browser | --no-window] [--port N]
+    python -m app fetch [--data-dir DIR]
+    python -m app sign-out
     python -m app listing <recording.har> <export folder> [--no-download]
 
 `index` imports every DiscordChatExporter JSON export in a folder, then embeds and reads the
 images. `serve` opens the app in its own window; `--browser` and `--no-window` are for
-development. `listing` writes such a folder from a recording of Discord's own image search,
-for `index` to read. Heavy imports (torch, the web server, the window) happen inside the commands, so
-`--help` and argument errors answer at once.
+development. `fetch` gets the images of a chat you open in the Discord window, straight from
+Discord's own client, and indexes them; `sign-out` forgets that window's sign-in. `listing`
+does the first half of a fetch from a recording of the client's traffic. Heavy imports (torch,
+the web server, the window) happen inside the commands, so `--help` and argument errors answer
+at once.
 """
 from __future__ import annotations
 
@@ -53,6 +57,25 @@ def main(argv: list[str] | None = None) -> int:
     how.add_argument("--no-window", action="store_true", help="only run the local server and print its address")
     serve.add_argument("--port", type=int, default=DEFAULT_PORT, help="preferred port on 127.0.0.1 (default: %(default)s)")
     serve.set_defaults(run=run_serve)
+
+    fetch = commands.add_parser(
+        "fetch", help="get the images of a chat from Discord's own client, and index them",
+        description="Opens the Discord window (Microsoft Edge on Discord's web client, with a profile of its own). "
+                    "You sign in there and open a chat. The app then lists the chat's files through Discord's own "
+                    "search, downloads the images without a login, and indexes them. Automating a user account "
+                    "is against Discord's terms of service: use it at your own risk.")
+    fetch.add_argument("--data-dir", help=data_dir_help)
+    fetch.add_argument("--to", metavar="FOLDER", help="where fetched chats are kept (default: `chats` in the data directory)")
+    fetch.add_argument("--no-index", action="store_true", help="fetch only; run `index` on the folder later")
+    fetch.add_argument("--port", type=int, help=argparse.SUPPRESS)
+    fetch.add_argument("--also-host", action="append", default=[], help=argparse.SUPPRESS)  # a test page's address
+    fetch.set_defaults(run=run_fetch)
+
+    sign_out = commands.add_parser(
+        "sign-out", help="forget the Discord window's sign-in",
+        description="Closes the Discord window and deletes its profile folder, which is where Edge keeps the sign-in.")
+    sign_out.add_argument("--port", type=int, help=argparse.SUPPRESS)
+    sign_out.set_defaults(run=run_sign_out)
 
     listing = commands.add_parser(
         "listing", help="write an export folder from a recording of Discord's own image search",
@@ -123,11 +146,144 @@ def run_listing(args: argparse.Namespace) -> int:
         print(f"No image-search result pages found in {args.recording}", file=sys.stderr)
         return 1
     try:
-        write_listing(recording.pages, Path(args.export_folder), download=not args.no_download, report=print)
+        write_listing(recording.pages, Path(args.export_folder), download=not args.no_download,
+                      has=recording.has, report=print)
     except KeyboardInterrupt:
         print("Stopped. Files already fetched are kept; run the same command to continue.", file=sys.stderr)
         return 130
     print(f"Written to {args.export_folder}. To add it to the library: python -m app index <that folder>")
+    return 0
+
+
+WARNING = ("Automating a user account is against Discord's terms of service, so use this at your own risk. "
+           "This app never uses your access token: it works Discord's own web client in a browser with real "
+           "clicks and key presses, the way a person would.")
+WARNED_FILE = "fetch-warned.json"
+
+
+def run_fetch(args: argparse.Namespace) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
+    import json
+    from datetime import datetime
+
+    from . import discord_window as window
+    from .fetch import Stopped, fetch_chat, note_trouble, staying_away
+
+    def ask(question: str) -> str:
+        try:
+            return input(question)
+        except EOFError:
+            return "q"
+
+    library = Library(args.data_dir).open()
+    folder = Path(args.to) if args.to else library.dir / "chats"
+    port = args.port or window.DEFAULT_PORT
+    away = staying_away(library.dir)
+    if away:
+        left, sign = away
+        back = datetime.fromtimestamp(time.time() + left)
+        print(f"The last fetch ended on {sign}. To keep the account out of trouble, fetch stays away until "
+              f"{back:%H:%M} ({max(1, round(left / 60))} minute(s) from now).", file=sys.stderr)
+        return 3
+
+    # The warning comes once for each sign-in: a profile folder made anew counts as a new one.
+    profile, warned = window.default_profile(), library.dir / WARNED_FILE
+    made = profile.stat().st_ctime if profile.is_dir() else None
+    try:
+        seen = json.loads(warned.read_text(encoding="utf-8")).get("profile_made")
+    except (OSError, ValueError, AttributeError):
+        seen = None
+    if made is None or seen != made:
+        print(WARNING)
+        if ask("Type yes to go on: ").strip().lower() != "yes":
+            print("Nothing was fetched.")
+            return 1
+
+    if window.browser_info(port) is None:
+        if window.find_edge() is None:
+            print("Microsoft Edge was not found on this PC. Fetching needs it.", file=sys.stderr)
+            return 1
+        if not window.open_window(port):
+            print("Edge started but could not be reached. If a Discord window from an earlier run is still open, "
+                  "close it and run this again.", file=sys.stderr)
+            return 1
+    if profile.is_dir():
+        warned.write_text(json.dumps({"profile_made": profile.stat().st_ctime}), encoding="utf-8")
+    state = window.window_on_show(port)
+    if state:
+        window.bring_to_front(state["handle"])
+    print("The Discord window is open. Sign in there if it asks.")
+
+    result = None
+    while result is None:
+        if ask("Open the chat you want in the Discord window, then press Enter here (q to quit): ").strip().lower() == "q":
+            window.close_window(port)
+            return 0
+        try:
+            result = fetch_chat(port, folder, print, ask, hosts=(*window.CLIENT_HOSTS, *args.also_host))
+        except Stopped as stop:
+            print(stop)
+    stop, files = result.stopped, result.files
+    if result.declined:
+        print("Nothing was fetched.")
+    if files is not None:
+        print(f"{files.files:,} images listed, {files.downloaded:,} downloaded, {files.already_here:,} already here"
+              + (f", {files.gone:,} no longer on Discord" if files.gone else "")
+              + (f", {files.failed:,} failed" if files.failed else "") + ".")
+    if stop is not None:
+        print(f"The fetch stopped early: {stop}", file=sys.stderr)
+        if stop.trouble:
+            until = datetime.fromtimestamp(note_trouble(library.dir, stop.trouble, stop.wait))
+            print(f"That is trouble: {stop.trouble}. Fetch stays away until {until:%H:%M}.", file=sys.stderr)
+        elif files is not None and not result.complete:
+            print("What it has is kept. Run fetch again to continue.", file=sys.stderr)
+    if stop is not None and stop.keep_window:
+        print("The Discord window is left open so you can see what Discord wants.")
+    else:
+        window.close_window(port)
+
+    if files is None or args.no_index or not (files.downloaded or files.new_messages):
+        return 0 if stop is None else 1
+    from .importer import import_folder
+    from .indexer import index_library
+
+    imported = import_folder(library, folder, report=print)
+    minutes = max(1, round(imported.new_images * 0.5 / 60))
+    print(f"Indexing {imported.new_images:,} new images (about {minutes} minute(s); Ctrl+C keeps what is done).")
+    try:
+        index_library(library, report=print)
+    except KeyboardInterrupt:
+        print("Stopped. Finished work is saved; run `index` on the fetch folder to continue.", file=sys.stderr)
+        return 130
+    counts = library.counts()
+    print(f"Library: {counts['images']:,} images from {counts['chats']} chat(s), {counts['embedded']:,} embedded. "
+          "Restart the app to see the new ones.")
+    return 0 if stop is None else 1
+
+
+def run_sign_out(args: argparse.Namespace) -> int:
+    import shutil
+
+    from . import discord_window as window
+
+    if window.close_window(args.port or window.DEFAULT_PORT):
+        time.sleep(2)  # Edge lets go of the folder as it closes
+    profile = window.default_profile()
+    if not profile.is_dir():
+        print("There is no sign-in to forget: the Discord window has not been used on this PC.")
+        return 0
+    for attempt in range(10):
+        try:
+            shutil.rmtree(profile)
+            break
+        except OSError:
+            if attempt == 9:
+                print(f"Could not delete {profile}. Close every Edge window that uses it and run this again.", file=sys.stderr)
+                return 1
+            time.sleep(0.5)
+    print("Signed out on this PC: the Discord window's profile folder is deleted.")
+    print("Discord itself still lists that session under Settings > Devices until you log it out there.")
     return 0
 
 

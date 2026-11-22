@@ -16,10 +16,13 @@ from pathlib import Path
 
 import pytest
 
-from app import discord_window, fetch
+from app import discord_window, fetch, indexer, listing
+from app.__main__ import main
 from app.discord_window import close_window, find_edge
 from app.fetch import Stopped, fetch_chat, note_trouble, staying_away
 from app.importer import import_folder, read_export
+from app.library import Library
+from tests.fakes import FakeEmbedder, FakeOcr
 from tools import discord_standin
 from tools.fake_export import picture
 
@@ -263,3 +266,60 @@ def test_nothing_starts_without_a_chat_open(browser, tmp_path):
     with pytest.raises(Stopped):
         fetch_chat(port, tmp_path, print, lambda question: "y", hosts=(f"127.0.0.1:{site_port}",), on_show=None)
 
+
+# --- the command ---
+
+@pytest.fixture
+def command(chat, tmp_path, monkeypatch):
+    """`python -m app fetch` on the stand-in: typed answers, a stand-in download, the stand-in model."""
+    typed: list[str] = []
+    monkeypatch.setattr("builtins.input", lambda question="": typed.pop(0) if typed else "q")
+    monkeypatch.setattr(listing, "fetch_file", chat.download)
+    real_index = indexer.index_library
+    monkeypatch.setattr(indexer, "index_library",
+                        lambda library, report: real_index(library, embedder=FakeEmbedder(), ocr=FakeOcr(), report=report))
+    monkeypatch.setattr(discord_window, "default_profile", lambda: tmp_path / "no-such-profile")
+    data = tmp_path / "data"
+
+    def run(*answers: str) -> int:
+        typed[:] = answers
+        chat.open()
+        return main(["fetch", "--data-dir", str(data), "--port", str(chat.port), "--also-host", chat.hosts[0]])
+
+    run.data = data
+    return run
+
+
+def test_one_command_goes_from_an_empty_library_to_indexed_images(command, chat, capsys):
+    assert command("yes", "", "y") == 0
+    library = Library(command.data)
+    counts = library.counts()
+    assert (counts["chats"], counts["images"], counts["embedded"], counts["ocr_done"]) == (1, 62, 62, 62)
+    printed = capsys.readouterr().out
+    assert "at your own risk" in printed and "Discord lists 60 results" in printed
+    assert "62 images listed, 62 downloaded, 0 already here." in printed and "Restart the app" in printed
+    assert (command.data / "chats" / f"Discord image listing [{CHAT}].json").is_file()   # the fetch folder
+    assert discord_window.browser_info(chat.port) is None   # the command closed the window it used
+
+
+def test_without_yes_to_the_warning_nothing_happens(command, capsys):
+    assert command("no") == 1
+    assert "Nothing was fetched" in capsys.readouterr().out and not (command.data / "chats").exists()
+
+
+def test_after_trouble_the_command_stays_away(command, chat, capsys):
+    chat.steer("next?status=429&retry_after=600&skip=1")
+    assert command("yes", "", "y") == 1
+    assert "That is trouble: a rate limit (429)" in capsys.readouterr().err
+    assert command("yes", "", "y") == 3
+    assert "stays away until" in capsys.readouterr().err
+
+
+def test_sign_out_deletes_the_profile_folder(tmp_path, monkeypatch, capsys):
+    profile = tmp_path / "profile"
+    (profile / "Default").mkdir(parents=True)
+    (profile / "Default" / "Cookies").write_text("x")
+    monkeypatch.setattr(discord_window, "default_profile", lambda: profile)
+    assert main(["sign-out", "--port", "1"]) == 0 and not profile.exists()
+    assert "Settings > Devices" in capsys.readouterr().out
+    assert main(["sign-out", "--port", "1"]) == 0 and "no sign-in to forget" in capsys.readouterr().out
