@@ -1,17 +1,19 @@
-"""Pages of Discord's own image search become an export folder the importer can read.
+"""Pages of Discord's own search become an export folder the importer can read.
 
-Discord's client can list a chat's images itself: a search for `has:image` returns 25 messages
-a page, and each message names its attachments' ids, file names, sizes and download links.
-This module takes such pages, downloads the image files they list, and writes a folder shaped
-like a DiscordChatExporter export, so the rest of the app reads it like any other.
+Discord's client can list a chat's files itself: a search for `has:file` (or `has:image`)
+returns 25 messages a page, and each message names its attachments' ids, file names, sizes and
+download links. This module takes such pages, downloads the image files they list, and writes
+a folder shaped like a DiscordChatExporter export, so the rest of the app reads it like any
+other.
 
-The pages come from a recording of the client's own traffic: a HAR file saved from the
-Network tab of the developer tools. Nothing here asks Discord for a page of results, and
-nothing here holds or sends a login. The only requests made are for the listed files, to
-Discord's file servers, with the links the client was given. Those links stop working within
-a day, so files are fetched when the folder is written.
+The pages come from Discord's own client, two ways: handed over one at a time while a fetch
+turns them in the Discord window (`app/fetch.py`), or read from a recording of the client's
+traffic, a HAR file saved from the developer tools. Nothing here asks Discord for a page of
+results, and nothing here holds or sends a login. The only requests made are for the listed
+files, to Discord's file servers, with the links the client was given. Those links stop
+working within a day, so files are fetched as their pages arrive.
 
-Writing is repeatable. A later recording of the same chat adds its messages to the same file,
+Writing is repeatable. A later listing of the same chat adds its messages to the same file,
 and a file already on disk is never fetched again.
 """
 from __future__ import annotations
@@ -24,7 +26,8 @@ import re
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -67,6 +70,7 @@ class Failed(Exception):
 @dataclass
 class Recording:
     pages: list[tuple[int, dict]] = field(default_factory=list)  # (channel id, the response)
+    has: str = "image"      # what the recorded search asked for: image, or file
     with_login: int = 0     # requests in the file that carry a login
     server_pages: int = 0   # result pages of a server-wide search, which are not read yet
     unreadable: int = 0     # search responses that failed, or whose body the recording dropped
@@ -121,26 +125,39 @@ def read_har(path: Path) -> Recording:
             recording.unreadable += 1
             continue
         recording.pages.append((int(match.group(1)), body))
+        asked = re.search(r"(?:^|&)has=([a-z]+)", url.query)
+        if asked:
+            recording.has = asked.group(1)
     return recording
 
 
+@dataclass
+class Page:
+    """What one page of results held."""
+    results: int = 0        # messages on the page, whatever they carry
+    new_messages: int = 0   # of them, messages with an image that were not stored yet
+    newest: int = 0         # the newest and the oldest message id on the page; 0 on an empty page
+    oldest: int = 0
+
+
 def write_listing(pages: Iterable[tuple[int, dict]], folder: Path, *, download: bool = True,
-                  fetch: Callable[[str, Path], None] | None = None,
+                  fetch: Callable[[str, Path], None] | None = None, has: str = "image",
                   report: Callable[[str], None] = lambda line: None) -> ListingResult:
     """Write one export per chat into `folder` from result pages, and fetch their image files.
 
     `report` receives one line per chat. Lines name chats by id, never by name. `fetch` saves
     the file behind a link to a path; it raises Gone or Failed.
     """
-    fetch = fetch or fetch_file
-    folder = Path(os.path.abspath(folder))
     by_chat: dict[int, list[dict]] = {}
     for channel_id, body in pages:
         by_chat.setdefault(channel_id, []).append(body)
 
     total = ListingResult()
     for channel_id, bodies in by_chat.items():
-        result = _write_chat(channel_id, bodies, folder, download, fetch)
+        listing = ChatListing(channel_id, folder, has=has, download=download, fetch=fetch)
+        for body in bodies:
+            listing.add_page(body)
+        result = listing.finish()
         for name in ListingResult.__dataclass_fields__:
             setattr(total, name, getattr(total, name) + getattr(result, name))
         report(f"Chat {channel_id}: {result.pages} page(s), {result.messages} messages with an image "
@@ -159,92 +176,172 @@ def write_listing(pages: Iterable[tuple[int, dict]], folder: Path, *, download: 
     return total
 
 
-def _write_chat(channel_id: int, bodies: list[dict], folder: Path, download: bool,
-                fetch: Callable[[str, Path], None]) -> ListingResult:
-    result = ListingResult(chats=1, pages=len(bodies))
-    json_path = folder / f"Discord image listing [{channel_id}].json"
-    files_dir = folder / f"{json_path.name}_Files"
-    earlier = read_export(json_path) if json_path.is_file() else None
+class ChatListing:
+    """One chat's export in a folder, built up a page at a time, its files fetched as they are listed.
 
-    messages = {int(m["id"]): m for m in (earlier or {}).get("messages", [])}
-    known = set(messages)
-    channel, listed, link_only = None, None, set()
-    for body in bodies:
-        channel = next((c for c in body.get("channels") or [] if str(c.get("id")) == str(channel_id)), channel)
+    What an earlier run left in the folder is the starting point. Beside the messages, the file
+    remembers how far the listing was read: `top` is the stretch of message ids read without a
+    gap from the newest end, `bottom` the stretch that reaches the listing's last page, and the
+    listing is `complete` once the two meet. `gone` names files Discord no longer has.
+    """
+
+    def __init__(self, channel_id: int, folder: Path, *, has: str = "image", download: bool = True,
+                 fetch: Callable[[str, Path], None] | None = None, fresh_links: bool = False):
+        self.channel_id, self.has, self.fresh_links = channel_id, has, fresh_links
+        self.fetch = fetch or fetch_file
+        self.folder = Path(os.path.abspath(folder))
+        self.json_path = self.folder / f"Discord image listing [{channel_id}].json"
+        self.files_dir = self.folder / f"{self.json_path.name}_Files"
+        self.earlier = read_export(self.json_path) if self.json_path.is_file() else None
+        self.messages = {int(m["id"]): m for m in (self.earlier or {}).get("messages", [])}
+        self.known = set(self.messages)
+        stored = (self.earlier or {}).get("imageListing") or {}
+        same = stored.get("has") == has  # how far another kind of listing was read says nothing here
+        self.top: list[int] | None = stored.get("top") if same else None
+        self.bottom: list[int] | None = stored.get("bottom") if same else None
+        self.complete: bool = bool(stored.get("complete")) if same else False
+        self.gone: set[str] = set(stored.get("gone") or [])
+        self.listed = stored.get("totalResults") if same else None
+        self.channel: dict | None = None
+        self.pages, self.link_only, self.added = 0, set(), set()
+        self.counts = {"downloaded": 0, "failed": 0}
+        self.refused: set[str] = set()  # files whose link was refused in this run: expired, or deleted
+        self.lock = threading.Lock()
+        self.pool = ThreadPoolExecutor(max_workers=DOWNLOADS_AT_ONCE) if download else None
+        self.jobs: dict[str, Future] = {}
+        # Stored messages whose file is still missing. Their links have died, so only a fresh
+        # page of the listing can bring the file.
+        self.wanting = {message_id for message_id, message in self.messages.items()
+                        if any(self._missing(a) for a in _attachments(message) if _is_image(a))}
+
+    def _target(self, attachment: dict) -> Path:
+        return self.files_dir / _saved_name(attachment)
+
+    def _missing(self, attachment: dict) -> bool:
+        return attachment["id"] not in self.gone and not self._target(attachment).is_file()
+
+    def add_page(self, body: dict) -> Page:
+        """Take in one page of results and start fetching the image files it lists."""
+        self.pages += 1
+        self.channel = next((c for c in body.get("channels") or [] if str(c.get("id")) == str(self.channel_id)),
+                            self.channel)
         if isinstance(body.get("total_results"), int):
-            listed = body["total_results"]
+            self.listed = body["total_results"]
+        page, ids = Page(), []
         for group in body["messages"]:
             for hit in group:
                 message = _export_message(hit)
-                if any(_is_image(a) for a in _attachments(message)):
-                    messages[int(message["id"])] = message
-                else:
-                    link_only.add(int(message["id"]))
-    result.link_only = len(link_only - messages.keys())
-    result.messages = len(messages)
-    result.new_messages = len(messages.keys() - known)
+                message_id = int(message["id"])
+                ids.append(message_id)
+                self.wanting.discard(message_id)
+                images = [a for a in _attachments(message) if _is_image(a)]
+                if not images:
+                    self.link_only.add(message_id)
+                    continue
+                if message_id not in self.known and message_id not in self.added:
+                    page.new_messages += 1
+                self.added.add(message_id)
+                self.messages[message_id] = message  # a fresh copy carries fresh links
+                for attachment in images:
+                    if self.pool is not None and attachment["id"] not in self.jobs and self._missing(attachment):
+                        self.jobs[attachment["id"]] = self.pool.submit(self._get, attachment)
+        page.results = len(ids)
+        if ids:
+            page.newest, page.oldest = max(ids), min(ids)
+        return page
 
-    # A file's place on disk follows from its attachment id, so what is already there is
-    # found without asking the earlier JSON, and an interrupted run loses nothing.
-    wanted = {}  # attachment id -> (attachment, target)
-    for message in messages.values():
-        for attachment in _attachments(message):
-            if _is_image(attachment):
-                wanted[attachment["id"]] = (attachment, files_dir / _saved_name(attachment))
-    result.files = len(wanted)
-    jobs = [(a, target) for a, target in wanted.values() if not target.is_file()]
-    result.already_here = result.files - len(jobs)
-
-    interrupted = False
-    if download and jobs:
-        files_dir.mkdir(parents=True, exist_ok=True)
-
-        def get(job: tuple[dict, Path]) -> str:
-            attachment, target = job
-            if "://" not in attachment["url"]:
-                return "gone"  # recorded as saved by an earlier run, but the file has been removed
-            try:
-                fetch(attachment["url"], target)
-            except Gone:
-                return "gone"
-            except Failed:
-                return "failed"
-            return "downloaded"
-
-        pool = ThreadPoolExecutor(max_workers=DOWNLOADS_AT_ONCE)
+    def _get(self, attachment: dict) -> None:
+        target = self._target(attachment)
+        target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            for done in as_completed([pool.submit(get, job) for job in jobs]):
-                outcome = done.result()
-                setattr(result, outcome, getattr(result, outcome) + 1)
-        except KeyboardInterrupt:
-            interrupted = True
-        finally:
-            pool.shutdown(wait=True, cancel_futures=True)
-    result.not_fetched = len(jobs) - result.downloaded - result.gone - result.failed
+            if "://" not in attachment["url"]:
+                raise Gone("recorded as saved by an earlier run, but the file has been removed")
+            self.fetch(attachment["url"], target)
+            outcome = "downloaded"
+        except Gone:
+            outcome = "gone"
+        except Failed:
+            outcome = "failed"
+        with self.lock:
+            if outcome != "gone":
+                self.counts[outcome] += 1
+                return
+            self.refused.add(attachment["id"])
+            if self.fresh_links:
+                self.gone.add(attachment["id"])  # a link just handed out, refused: the file is deleted
 
-    for attachment, target in wanted.values():
-        if target.is_file():
-            attachment["url"] = f"{files_dir.name}\\{target.name}"  # as the exporter writes it
+    def floor(self) -> int | None:
+        """The oldest stored message that still lacks a file and has not been listed afresh."""
+        return min(self.wanting) if self.wanting else None
 
-    ordered = [messages[key] for key in sorted(messages)]
-    export = {
-        "guild": {"id": "0", "name": "Direct Messages", "iconUrl": ""},
-        "channel": _export_channel(channel_id, channel, earlier),
-        "dateRange": {"after": None, "before": None},
-        "exportedAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-        # Not the exporter's: says where this file came from, and how many results Discord
-        # counted, so a partial listing can be told from a whole one.
-        "imageListing": {"has": "image", "totalResults": listed},
-        "messages": ordered,
-        "messageCount": len(ordered),
-    }
-    folder.mkdir(parents=True, exist_ok=True)
-    partial = json_path.with_name(json_path.name + ".part")
-    partial.write_text(json.dumps(export, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(partial, json_path)
-    if interrupted:
-        raise KeyboardInterrupt
-    return result
+    def progress(self) -> dict:
+        """Counts for a progress line."""
+        with self.lock:
+            counts = dict(self.counts)
+        files = sum(1 for m in self.messages.values() for a in _attachments(m) if _is_image(a))
+        return {"images": files, "waiting": sum(not job.done() for job in self.jobs.values()),
+                "gone": len(self.gone | self.refused), **counts}
+
+    def save(self) -> None:
+        """Write the export as it stands. A file that has arrived is named by its place on disk."""
+        for message in self.messages.values():
+            for attachment in _attachments(message):
+                if _is_image(attachment) and "://" in attachment["url"]:
+                    target = self._target(attachment)
+                    if target.is_file():
+                        attachment["url"] = f"{self.files_dir.name}\\{target.name}"  # as the exporter writes it
+        with self.lock:
+            gone = sorted(self.gone)
+        listing = {"has": self.has, "totalResults": self.listed}
+        # Not the exporter's: says where this file came from, how many results Discord counted,
+        # and how far the listing was read, so a partial listing can be told from a complete one.
+        if self.complete:
+            listing["complete"] = True
+        if self.top:
+            listing["top"] = self.top
+        if self.bottom:
+            listing["bottom"] = self.bottom
+        if gone:
+            listing["gone"] = gone
+        ordered = [self.messages[key] for key in sorted(self.messages)]
+        export = {
+            "guild": {"id": "0", "name": "Direct Messages", "iconUrl": ""},
+            "channel": _export_channel(self.channel_id, self.channel, self.earlier),
+            "dateRange": {"after": None, "before": None},
+            "exportedAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "imageListing": listing,
+            "messages": ordered,
+            "messageCount": len(ordered),
+        }
+        self.folder.mkdir(parents=True, exist_ok=True)
+        partial = self.json_path.with_name(self.json_path.name + ".part")
+        partial.write_text(json.dumps(export, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(partial, self.json_path)
+
+    def finish(self) -> ListingResult:
+        """Wait for the files, write the export, and say what happened. Interrupted while
+        waiting, it still writes what it has, and then lets the interruption through."""
+        interrupted = False
+        if self.pool is not None:
+            try:
+                for job in list(self.jobs.values()):
+                    job.result()
+            except KeyboardInterrupt:
+                interrupted = True
+            finally:
+                self.pool.shutdown(wait=True, cancel_futures=True)
+        self.save()
+        files = [a for m in self.messages.values() for a in _attachments(m) if _is_image(a)]
+        result = ListingResult(chats=1, pages=self.pages, messages=len(self.messages),
+                               new_messages=len(self.messages.keys() - self.known),
+                               link_only=len(self.link_only - self.messages.keys()), files=len(files), **self.counts)
+        on_disk = {a["id"] for a in files if self._target(a).is_file()}
+        result.already_here = len(on_disk) - result.downloaded
+        result.gone = sum(a["id"] not in on_disk and a["id"] in self.gone | self.refused for a in files)
+        result.not_fetched = result.files - len(on_disk) - result.gone - result.failed
+        if interrupted:
+            raise KeyboardInterrupt
+        return result
 
 
 def _export_message(hit: dict) -> dict:
