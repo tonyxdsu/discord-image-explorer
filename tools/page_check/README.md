@@ -14,6 +14,7 @@ built-in WebSocket) and Microsoft Edge, and install nothing. From WSL:
 | `walk.mjs` | the demo only: it takes screenshots | typing a query (time from the last key to the results), a superseded query, the large view, marking, scrolling to the end |
 | `open_in_chat.mjs` | any | whether "Open in chat" ends on the message, and whether the export page can read the library (it must not) |
 | `private_library.mjs` | any | every thumbnail and original loads, details are filled in, a query returns one result per image |
+| `chat_filter.mjs` | a demo of several chats only: it takes screenshots (`make_demo_library --chats 3`) | the chat filter lists the chats, each narrows the timeline and a search to its own images, and the counts add up |
 
 `open_in_chat.mjs` and `private_library.mjs` print counts, positions and yes/no answers only: no screenshot, no text and no
 address, so they are safe to run on a private chat. `walk.mjs` is not.

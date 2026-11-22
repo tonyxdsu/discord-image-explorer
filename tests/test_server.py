@@ -190,3 +190,34 @@ def test_requests_for_any_other_host_name_are_refused(client):
     assert client.get("/api/images", headers={"Host": "evil.example:42871"}).status_code == 400
     assert client.get("/api/images", headers={"Host": "localhost:42871"}).status_code == 200
     assert client.get("/api/images", headers={"Host": "127.0.0.1:42871"}).status_code == 200
+
+
+# --- the chat filter ---
+
+def test_chats_are_listed_most_recently_active_first_and_narrow_the_images(client, indexed, sample, tmp_path):
+    from datetime import datetime
+
+    from app.importer import import_folder
+    from app.indexer import index_library
+    from tests.fakes import FakeEmbedder, FakeOcr
+    from tools.fake_export import Post, picture, write_export
+
+    other = 1100000000000000002
+    write_export(tmp_path / "other", [Post("one", files=[("a.png", picture((5, 5, 200)))])],
+                 channel_id=other, channel_name="someone_else", start=datetime(2026, 1, 1, 12, 0))
+    import_folder(indexed, tmp_path / "other")
+    index_library(indexed, embedder=FakeEmbedder(), ocr=FakeOcr())
+
+    chats = client.get("/api/chats").json()["chats"]
+    assert [(chat["id"], chat["images"]) for chat in chats] == [(str(other), 1), (str(sample.export.channel_id), N_IMAGES)]
+    assert chats[0]["name"] == "someone_else"
+    assert client.get("/api/images").json()["total"] == N_IMAGES + 1
+    narrowed = client.get(f"/api/images?chat={other}").json()
+    assert narrowed["total"] == 1 and narrowed["images"][0]["chat"] == "someone_else"
+    assert client.get(f"/api/images?q=the+sticker&chat={sample.export.channel_id}").json()["total"] == N_IMAGES
+    assert client.get("/api/images?chat=someone").status_code == 422
+
+    with indexed.db() as con:   # a server channel is named with its server
+        con.execute("UPDATE chats SET server = 'A Server' WHERE id = ?", (other,))
+    assert client.get("/api/chats").json()["chats"][0]["name"] == "A Server / someone_else"
+    assert client.get(f"/api/images?chat={other}").json()["images"][0]["chat"] == "A Server / someone_else"

@@ -11,6 +11,7 @@ const DEV = new URLSearchParams(location.search).get("dev") === "1";  // shows t
 const byId = (id) => document.getElementById(id);
 const el = {
   bar: document.querySelector(".bar"), query: byId("query"), clear: byId("clear"), status: byId("status"),
+  chats: byId("chats"),
   results: byId("results"), more: byId("more"), empty: byId("empty"),
   viewer: byId("viewer"), stage: byId("stage"), large: byId("large"),
   close: byId("close"), previous: byId("previous"), next: byId("next"),
@@ -20,6 +21,7 @@ const el = {
 
 const state = {
   query: "",          // the query whose results are on screen; "" is the timeline
+  chat: "",           // the chat the results are narrowed to; "" is every chat. Lasts until the app is closed
   items: [],          // the images loaded so far, in the order shown
   seen: new Set(),    // their ids
   total: 0,           // how many results the server has for this query
@@ -44,7 +46,7 @@ const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", tim
 // ------------------------------------------------------------------ talking to the server
 
 async function getPage(query, offset, signal) {
-  const address = `/api/images?q=${encodeURIComponent(query)}&offset=${offset}&limit=${PAGE_SIZE}`;
+  const address = `/api/images?q=${encodeURIComponent(query)}&offset=${offset}&limit=${PAGE_SIZE}&chat=${state.chat}`;
   const response = await fetch(address, { signal });
   if (response.status === 202 || response.status === 503) return null;  // the model is loading, or failed to
   if (!response.ok) throw new Error(`the app answered ${response.status}`);
@@ -327,6 +329,26 @@ el.query.addEventListener("input", () => {
   typingTimer = setTimeout(searchNow, el.query.value.trim() === "" ? 0 : TYPING_PAUSE_MS);
 });
 
+// The chat filter: "All chats", then each chat with its image count, the most recently active
+// first. It is shown once the library holds more than one chat.
+async function loadChats() {
+  let chats;
+  try {
+    chats = (await (await fetch("/api/chats")).json()).chats;
+  } catch (error) {
+    return;  // the filter is a convenience; the page works without it
+  }
+  const option = (value, text) => Object.assign(document.createElement("option"), { value, textContent: text });
+  el.chats.replaceChildren(option("", "All chats"),
+    ...chats.map((chat) => option(chat.id, `${chat.name} (${chat.images.toLocaleString()})`)));
+  el.chats.hidden = chats.length < 2;
+}
+
+el.chats.addEventListener("change", () => {
+  state.chat = el.chats.value;
+  searchNow();
+});
+
 el.query.addEventListener("keydown", (event) => {
   if (event.key === "Enter") searchNow();
   if (event.key === "Escape" && el.query.value !== "") clearSearch();
@@ -382,6 +404,7 @@ window.addEventListener("scroll", () => el.bar.classList.toggle("scrolled", wind
   const asked = (new URLSearchParams(location.search).get("q") || "").trim();
   await search("");  // the timeline needs no model, so it is on screen first
   watchModel();
+  loadChats();
   if (asked) {
     el.query.value = asked;
     el.clear.hidden = false;

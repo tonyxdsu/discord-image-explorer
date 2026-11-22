@@ -103,6 +103,29 @@ button { font: inherit; color: inherit; }
 }
 .search input::placeholder { color: var(--muted); }
 
+/* The chat filter sits against the search box, on its left. */
+.chats {
+  grid-column: 1;
+  justify-self: end;
+  appearance: none;
+  height: 46px;
+  min-width: 0;
+  max-width: min(100%, 280px);
+  padding: 0 40px 0 18px;
+  border: 0;
+  border-radius: 23px;
+  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a9fa8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 14px center / 16px;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color .12s, box-shadow .12s;
+}
+.chats:hover { background-color: var(--raised-hover); }
+.chats:focus-visible { outline: 0; box-shadow: 0 0 0 1.5px rgb(138 180 248 / 40%); }
+.chats option { background: var(--raised); color: var(--text); }
+
 .status {
   grid-column: 3;
   margin: 0;

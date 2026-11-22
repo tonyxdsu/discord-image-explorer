@@ -1,6 +1,6 @@
 """Build a demo export from the benchmark's public screenshots.
 
-    python -m tools.make_demo_library <output folder> [--count N]
+    python -m tools.make_demo_library <output folder> [--count N] [--chats N]
     python -m app index <output folder> --data-dir <a data folder of its own>
 
 Anything that has to be looked at (search results, the page) is checked on this, never on a
@@ -28,6 +28,7 @@ EVAL_DATA = Path(__file__).resolve().parent.parent / "eval" / "data"
 SMALL_TALK = ["", "look at this", "", "lol", "remember this one?", "", "from last night", "this was a good day",
               "", "can't believe this happened", "saving this before I lose it", "", "what is going on here",
               "one more", "", "found it"]
+CHAT_NAMES = ["demo_friend", "raid_night", "old_guild", "screenshot_dump"]
 CHATTER = ["are you on tonight?", "give me ten minutes", "that was rough", "same time tomorrow?", "gg",
            "I need to fix my UI", "who else is coming", "ok logging off"]
 
@@ -125,15 +126,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("output_folder")
     parser.add_argument("--count", type=int, default=10_000, help="how many screenshots to use (default: all)")
+    parser.add_argument("--chats", type=int, default=1, choices=range(1, len(CHAT_NAMES) + 1), metavar="N",
+                        help="spread the screenshots over this many chats, to try the chat filter (default: 1)")
     args = parser.parse_args()
     if not (EVAL_DATA / "images").is_dir():
         print(f"{EVAL_DATA / 'images'} is missing: the benchmark's screenshots are not in the repository.", file=sys.stderr)
         return 1
     rows = pick(load_labels(), args.count)
-    posts = demo_posts(rows, odd_shapes=True)
-    export = write_export(Path(args.output_folder), posts, channel_name="demo_friend", start=datetime(2025, 9, 1, 18, 30))
-    images = sum(len(ids) for ids in export.attachment_ids)
-    print(f"Wrote {len(posts)} messages with {images} attachments ({len(rows)} screenshots) to {export.json_path.parent}")
+    for n in range(args.chats):  # one chat is the demo as it always was; more share the screenshots out in turn
+        share = rows[n::args.chats]
+        posts = demo_posts(share, odd_shapes=n == 0)
+        export = write_export(Path(args.output_folder), posts, channel_id=1100000000000000001 + n,
+                              channel_name=CHAT_NAMES[n], start=datetime(2025, 9, 1 + 3 * n, 18, 30))
+        images = sum(len(ids) for ids in export.attachment_ids)
+        print(f"Wrote {len(posts)} messages with {images} attachments ({len(share)} screenshots) to {export.json_path.name}")
     return 0
 
 

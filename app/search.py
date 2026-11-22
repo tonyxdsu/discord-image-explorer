@@ -99,6 +99,8 @@ class _Index:
     vectors: np.ndarray              # [n, dim] float32 unit vectors, same order
     text: TextIndex | None           # their OCR text; None when there are no images
     rest: np.ndarray                 # ids not embedded yet, newest first; ranked after everything else
+    chats: np.ndarray                # the chat each embedded image belongs to, in the order of `ids`
+    rest_chats: np.ndarray           # the same for `rest`
 
 
 class Searcher:
@@ -137,39 +139,49 @@ class Searcher:
         self._ready.set()
         log.info("search ready in %.1f s", time.perf_counter() - started)
 
-    def search(self, query: str, offset: int = 0, limit: int = 60) -> tuple[list[int], int]:
+    def search(self, query: str, offset: int = 0, limit: int = 60, chat: int | None = None) -> tuple[list[int], int]:
         """(image ids for this page, total number of results). Every image is a result; a query
-        only changes the order, so the total is always the size of the library."""
+        only changes the order, so the total is always the size of the library, or of the one
+        chat when `chat` narrows the search to it."""
         query = query.strip()
         if not query:
-            return self._newest(offset, limit)
+            return self._newest(offset, limit, chat)
         if not self._ready.is_set():
             raise ModelNotReady(self.error or "the model is still loading")
-        ranking = self._ranking(query)
+        ranking = self._ranking(query, chat)
         return ranking[offset:offset + limit].tolist(), len(ranking)
 
-    def _newest(self, offset: int, limit: int) -> tuple[list[int], int]:
+    def _newest(self, offset: int, limit: int, chat: int | None) -> tuple[list[int], int]:
+        where, values = ("WHERE i.chat_id = ?", (chat,)) if chat is not None else ("", ())
         with self.library.db() as con:
-            total = con.execute("SELECT COUNT(*) FROM images").fetchone()[0]
-            page = con.execute(f"SELECT i.id FROM images i JOIN messages m ON m.id = i.message_id"
-                               f" ORDER BY {NEWEST_FIRST} LIMIT ? OFFSET ?", (limit, offset)).fetchall()
+            total = con.execute(f"SELECT COUNT(*) FROM images i {where}", values).fetchone()[0]
+            page = con.execute(f"SELECT i.id FROM images i JOIN messages m ON m.id = i.message_id {where}"
+                               f" ORDER BY {NEWEST_FIRST} LIMIT ? OFFSET ?", (*values, limit, offset)).fetchall()
         return [row[0] for row in page], total
 
-    def _ranking(self, query: str) -> np.ndarray:
+    def _ranking(self, query: str, chat: int | None = None) -> np.ndarray:
         index = self._current_index()
-        key = (index.signature, query)
+        key = (index.signature, query, chat)
         with self._index_lock:
             ranking = self._rankings.get(key)
             if ranking is not None:
                 self._rankings.move_to_end(key)
                 return ranking
-        if len(index.ids):
-            scores = self.embedder.encode_texts([query]) @ index.vectors.T          # [1, n]
-            fused = ocr_boost(scores, index.text.coverage([query]))[0]
+        ids, vectors, rest = index.ids, index.vectors, index.rest
+        coverage = index.text.coverage([query]) if len(ids) else None
+        if chat is not None:
+            # The chat's images are ranked among themselves: the OCR vote goes by an image's
+            # standing among the candidates, so the other chats must be out before it is cast.
+            inside = index.chats == chat
+            ids, vectors, rest = ids[inside], vectors[inside], rest[index.rest_chats == chat]
+            coverage = coverage[:, inside] if coverage is not None else None
+        if len(ids):
+            scores = self.embedder.encode_texts([query]) @ vectors.T               # [1, n]
+            fused = ocr_boost(scores, coverage)[0]
             # A stable sort: images that tie stay newest first.
-            ranking = np.concatenate([index.ids[np.argsort(-fused, kind="stable")], index.rest])
+            ranking = np.concatenate([ids[np.argsort(-fused, kind="stable")], rest])
         else:
-            ranking = index.rest
+            ranking = rest
         with self._index_lock:
             self._rankings[key] = ranking
             while len(self._rankings) > 8:
@@ -199,7 +211,7 @@ class Searcher:
         with self.library.db() as con:
             signature = tuple(con.execute(
                 "SELECT COUNT(*), COUNT(embedding_row), COUNT(ocr_text) FROM images").fetchone())
-            rows = con.execute(f"SELECT i.id, i.embedding_row, i.ocr_text FROM images i"
+            rows = con.execute(f"SELECT i.id, i.embedding_row, i.ocr_text, i.chat_id FROM images i"
                                f" JOIN messages m ON m.id = i.message_id ORDER BY {NEWEST_FIRST}").fetchall()
         embedded = [row for row in rows if row["embedding_row"] is not None]
         stored = None
@@ -211,12 +223,17 @@ class Searcher:
         if embedded and (stored is None or max(row["embedding_row"] for row in embedded) >= len(stored)):
             raise RuntimeError("embeddings.npy is missing or shorter than the database says; run index again")
 
-        rest = np.array([row["id"] for row in rows if row["embedding_row"] is None], np.int64)
+        waiting = [row for row in rows if row["embedding_row"] is None]
+        rest = np.array([row["id"] for row in waiting], np.int64)
+        rest_chats = np.array([row["chat_id"] for row in waiting], np.int64)
         if not embedded:
-            return _Index(signature, np.empty(0, np.int64), np.empty((0, 0), np.float32), None, rest)
+            return _Index(signature, np.empty(0, np.int64), np.empty((0, 0), np.float32), None, rest,
+                          np.empty(0, np.int64), rest_chats)
         return _Index(
             signature,
             ids=np.array([row["id"] for row in embedded], np.int64),
             vectors=stored[[row["embedding_row"] for row in embedded]].astype(np.float32),
             text=TextIndex([row["ocr_text"] or "" for row in embedded]),
-            rest=rest)
+            rest=rest,
+            chats=np.array([row["chat_id"] for row in embedded], np.int64),
+            rest_chats=rest_chats)

@@ -122,3 +122,51 @@ def test_empty_library(library):
 def sample_start_after():
     from datetime import datetime
     return datetime(2025, 10, 1, 12, 0)   # a month after the sample export's messages
+
+
+# --- narrowed to one chat ---
+
+OTHER_CHAT = 1100000000000000002
+
+
+@pytest.fixture
+def two_chats(indexed, tmp_path):
+    """The sample chat, and a second, newer chat of two images in a folder of its own."""
+    from datetime import datetime
+    write_export(tmp_path / "other", [Post("one", files=[("a.png", picture((5, 5, 200)))]),
+                                      Post("two", files=[("b.png", picture((5, 200, 5)))])],
+                 channel_id=OTHER_CHAT, channel_name="someone_else", start=datetime(2026, 1, 1, 12, 0))
+    import_folder(indexed, tmp_path / "other")
+    index_library(indexed, embedder=FakeEmbedder(), ocr=FakeOcr())
+    return indexed
+
+
+def chat_of(library: Library) -> dict[int, int]:
+    with library.db() as con:
+        return dict(con.execute("SELECT id, chat_id FROM images").fetchall())
+
+
+def test_a_chat_narrows_the_timeline_and_the_search_to_its_own_images(two_chats, sample):
+    searcher, belongs = ready(two_chats), chat_of(two_chats)
+    everything, total = searcher.search("", 0, 100)
+    assert total == N_IMAGES + 2
+    counts = {sample.export.channel_id: N_IMAGES, OTHER_CHAT: 2}
+    for chat, count in counts.items():
+        timeline, n = searcher.search("", 0, 100, chat)
+        assert n == count and timeline == [i for i in everything if belongs[i] == chat]   # newest first, within the chat
+        ranked, m = searcher.search("anything at all", 0, 100, chat)
+        assert m == count and sorted(ranked) == sorted(timeline)
+        assert searcher.search("anything at all", 1, 1, chat) == (ranked[1:2], count)      # paging stays inside the chat
+    assert sum(counts.values()) == total
+    assert searcher.search("", 0, 100, 42) == ([], 0)       # a chat the library does not hold
+
+
+def test_text_in_an_image_of_another_chat_does_not_reach_into_a_narrowed_search(two_chats, sample):
+    belongs = chat_of(two_chats)
+    theirs = next(i for i, chat in belongs.items() if chat == OTHER_CHAT)
+    set_text(two_chats, theirs, "boss kill at last")
+    searcher = ready(two_chats)
+    assert searcher.search("boss kill", 0, 100)[0][0] == theirs                      # across every chat it is first
+    assert searcher.search("boss kill", 0, 100, OTHER_CHAT)[0][0] == theirs          # and within its own chat
+    narrowed, n = searcher.search("boss kill", 0, 100, sample.export.channel_id)
+    assert theirs not in narrowed and n == N_IMAGES

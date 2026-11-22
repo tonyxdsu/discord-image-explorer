@@ -58,7 +58,7 @@ EXPORT_POLICY = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandb
 
 DETAILS = """
 SELECT i.id, i.width, i.height, i.file_name, i.message_id, i.chat_id,
-       m.author_name, m.timestamp_utc, m.content, c.name AS chat_name,
+       m.author_name, m.timestamp_utc, m.content, c.name AS chat_name, c.server,
        h.file AS html_file, h.newest_message_id
 FROM images i JOIN messages m ON m.id = i.message_id JOIN chats c ON c.id = i.chat_id
      LEFT JOIN html_exports h ON h.chat_id = i.chat_id
@@ -106,12 +106,25 @@ def create_app(library: Library, searcher: Searcher | None = None, load_model: b
         return {"version": __version__, "images": counts["images"], "embedded": counts["embedded"],
                 "model": searcher.state, "error": searcher.error}
 
+    @app.get("/api/chats")
+    def chats():
+        """The chats that hold images, the most recently active first, for the chat filter."""
+        with library.db() as con:
+            found = con.execute(
+                "SELECT c.id, c.name, c.server, COUNT(i.id) AS images, MAX(m.timestamp_utc) AS newest FROM chats c"
+                " JOIN images i ON i.chat_id = c.id JOIN messages m ON m.id = i.message_id"
+                " GROUP BY c.id ORDER BY newest DESC, c.id").fetchall()
+        return {"chats": [{"id": str(row["id"]), "name": chat_name(row), "images": row["images"]} for row in found]}
+
     @app.get("/api/images")
-    def images(q: str = "", offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
-        """One page of the library: newest first, or best match first when `q` is given."""
+    def images(q: str = "", offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200), chat: str = ""):
+        """One page of the library: newest first, or best match first when `q` is given.
+        `chat` narrows both to one chat; ids travel as strings."""
         started = time.perf_counter()
+        if chat and not chat.isdigit():
+            raise HTTPException(422, "chat must be a chat's id")
         try:
-            ids, total = searcher.search(q, offset, limit)
+            ids, total = searcher.search(q, offset, limit, int(chat) if chat else None)
         except ModelNotReady as not_ready:
             # While the model loads, 202: accepted, and the page asks again once it is ready.
             # 503 only when the model failed to load.
@@ -187,6 +200,11 @@ def export_page(path: Path) -> StreamingResponse:
     return StreamingResponse(body(), media_type="text/html", headers=NO_CACHE)
 
 
+def chat_name(row) -> str:
+    """A chat as the page names it. A server channel carries its server's name: `server / channel`."""
+    return f"{row['server']} / {row['name']}" if row["server"] else row["name"]
+
+
 def describe(library: Library, ids: list[int]) -> list[dict]:
     """What the page shows for each image, in the order given. Ids travel as strings because
     JavaScript numbers cannot hold a 64-bit id."""
@@ -211,7 +229,7 @@ def describe(library: Library, ids: list[int]) -> list[dict]:
             "thumb": f"/thumb/{row['id']}?s={THUMB_HEIGHT}",
             "animated": row["file_name"].lower().endswith(".gif"),
             "author": row["author_name"], "time": row["timestamp_utc"], "text": row["content"],
-            "chat": row["chat_name"], "chat_url": chat_url})
+            "chat": chat_name({"server": row["server"], "name": row["chat_name"]}), "chat_url": chat_url})
     return described
 
 
