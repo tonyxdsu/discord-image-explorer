@@ -5,11 +5,16 @@ which also holds avatars, emoji, link-preview images, fonts, scripts and video.
 
 Importing is repeatable: ids are Discord's own, so a second import of the same folder updates
 the same rows and adds nothing.
+
+One chat can arrive from more than one folder: an export folder, and the fetch folder. It is
+still one chat, holding every image either has. The same attachment id is the same image, and
+the copy the library already has is kept for as long as its file is there.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -20,10 +25,16 @@ from .images import SUFFIXES, NotAnImage, load_image, save_thumbnail
 from .library import Library
 
 UPSERT_CHAT = """
-INSERT INTO chats (id, name, kind, export_dir, json_file, html_file) VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind,
+INSERT INTO chats (id, name, kind, export_dir, json_file, html_file, server) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind, server = excluded.server,
     export_dir = excluded.export_dir, json_file = excluded.json_file, html_file = excluded.html_file
 """
+UPSERT_HTML = """
+INSERT INTO html_exports (chat_id, dir, file, newest_message_id) VALUES (?, ?, ?, ?)
+ON CONFLICT(chat_id) DO UPDATE SET dir = excluded.dir, file = excluded.file,
+    newest_message_id = excluded.newest_message_id
+"""
+HTML_NAME = re.compile(r"\[(\d+)\]\.html$")  # the exporter ends a file name with the channel id
 UPSERT_MESSAGE = """
 INSERT INTO messages (id, chat_id, author_id, author_name, timestamp_utc, content, reply_to_id)
 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -33,11 +44,11 @@ ON CONFLICT(id) DO UPDATE SET chat_id = excluded.chat_id, author_id = excluded.a
 """
 # embedding_row and ocr_text are left alone, so a re-import keeps the index.
 UPSERT_IMAGE = """
-INSERT INTO images (id, message_id, chat_id, file_path, file_name, width, height, thumb_path)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO images (id, message_id, chat_id, file_path, file_name, width, height, thumb_path, export_dir)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET message_id = excluded.message_id, chat_id = excluded.chat_id,
     file_path = excluded.file_path, file_name = excluded.file_name, width = excluded.width,
-    height = excluded.height, thumb_path = excluded.thumb_path
+    height = excluded.height, thumb_path = excluded.thumb_path, export_dir = excluded.export_dir
 """
 # A forwarded attachment keeps the id of the original. If the original message is in the
 # library too, the image stays with it: one attachment is one image.
@@ -69,6 +80,7 @@ def import_folder(library: Library, folder: Path, report: Callable[[str], None] 
     """
     folder = Path(os.path.abspath(folder))
     html_names = sorted(name for name in os.listdir(folder) if name.endswith("].html"))
+    note_html_exports(library, folder, html_names)
     total = ImportResult()
     for json_path in sorted(folder.glob("*.json")):
         export = read_export(json_path)
@@ -87,6 +99,27 @@ def import_folder(library: Library, folder: Path, report: Callable[[str], None] 
     if total.not_exports:
         report(f"{total.not_exports} .json file(s) in the folder are not DiscordChatExporter exports and were ignored.")
     return total
+
+
+def note_html_exports(library: Library, folder: Path, names: list[str]) -> None:
+    """Remember each HTML export in the folder for the chat its name ends with, whether or not
+    that chat's messages are in this folder, or in the library yet."""
+    found = [(int(match.group(1)), str(folder), name, newest_message(folder / name))
+             for name in names if (match := HTML_NAME.search(name))]
+    with library.db() as con:
+        con.executemany(UPSERT_HTML, found)
+
+
+def newest_message(html_path: Path) -> int | None:
+    """The id of the last message an HTML export holds, read from the end of the file."""
+    try:
+        with open(html_path, "rb") as file:
+            file.seek(0, os.SEEK_END)
+            file.seek(max(0, file.tell() - (1 << 20)))
+            ids = re.findall(rb"chatlog__message-container-(\d+)", file.read())
+    except OSError:
+        return None
+    return max(map(int, ids)) if ids else None
 
 
 def read_export(json_path: Path) -> dict | None:
@@ -129,7 +162,8 @@ def import_export(library: Library, json_path: Path, export: dict, html_names: l
 
     result = ImportResult(chats=1, messages=len(message_rows))
     with library.db() as con:
-        known = {row["id"]: row for row in con.execute("SELECT id, width, height, thumb_path FROM images")}
+        known = {row["id"]: row for row in con.execute(
+            "SELECT id, message_id, width, height, thumb_path, file_path, export_dir FROM images")}
 
     jobs = []  # one per image attachment whose file is on disk
     for attachment, message_id, is_forwarded in attachments:
@@ -159,24 +193,32 @@ def import_export(library: Library, json_path: Path, export: dict, html_names: l
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
         sizes = dict(zip(sources, pool.map(prepare, sources.items())))
 
-    image_rows, forwarded_rows = [], []
+    image_rows, forwarded_rows, kept = [], [], 0
     for image_id, message_id, is_forwarded, file_name, source in jobs:
         size = sizes[image_id]
         if size is None:
             result.unreadable += 1
             continue
+        have = known.get(image_id)
+        if have is not None and have["message_id"] == message_id and have["export_dir"] \
+                and Path(have["export_dir"]) != export_dir \
+                and Library.image_file(have["export_dir"], have["file_path"]).is_file():
+            kept += 1  # the library has this message's image from another folder, and that copy is still there
+            continue
         row = (image_id, message_id, chat_id, stored_path(export_dir, source), file_name, size[0], size[1],
-               f"thumbs/{image_id}.webp")
+               f"thumbs/{image_id}.webp", str(export_dir))
         (forwarded_rows if is_forwarded else image_rows).append(row)
-    result.images = len(image_rows) + len(forwarded_rows)
+    result.images = len(image_rows) + len(forwarded_rows) + kept
 
     with library.db() as con:
         def count(table: str) -> int:
             return con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
         messages_before, images_before = count("messages"), count("images")
+        guild = export.get("guild") or {}
+        server = guild.get("name") if str(guild.get("id") or "0") != "0" else None
         con.execute(UPSERT_CHAT, (chat_id, channel.get("name") or "", channel.get("type") or "",
-                                  str(export_dir), json_path.name, html_file))
+                                  str(export_dir), json_path.name, html_file, server))
         con.executemany(UPSERT_MESSAGE, message_rows)
         con.executemany(UPSERT_IMAGE, image_rows)
         con.executemany(UPSERT_FORWARDED_IMAGE, forwarded_rows)

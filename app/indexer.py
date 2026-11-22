@@ -27,7 +27,7 @@ EMBEDDING_CHECKPOINT_SECONDS = 30  # each checkpoint rewrites embeddings.npy (2 
 OCR_CHECKPOINT_SECONDS = 5
 OCR_MIN_CONFIDENCE = 0.5
 
-PENDING = ("SELECT i.id, c.export_dir, i.file_path FROM images i JOIN chats c ON c.id = i.chat_id"
+PENDING = ("SELECT i.id, i.export_dir, i.file_path FROM images i JOIN chats c ON c.id = i.chat_id"
            " WHERE i.{column} IS NULL ORDER BY i.id")
 
 

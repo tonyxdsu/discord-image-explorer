@@ -26,7 +26,7 @@ def main() -> int:
     parser.add_argument("--indexed", action="store_true", help="also check the embeddings and the OCR text")
     args = parser.parse_args()
 
-    library = Library(args.data_dir)
+    library = Library(args.data_dir).open()  # opening brings a library from an earlier version up to date
     failures = 0
 
     def check(label: str, ok: bool, detail: str = "") -> None:
@@ -50,14 +50,17 @@ def main() -> int:
               f"{sum(a in forwarded for a in listed)} of them inside forwarded messages")
 
         with library.db() as con:
-            n_messages = con.execute("SELECT COUNT(*) FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()[0]
-            images = con.execute("SELECT i.*, c.export_dir, c.html_file FROM images i JOIN chats c ON c.id = i.chat_id"
-                                 " WHERE i.chat_id = ?", (chat_id,)).fetchall()
-        check("messages in the library = messageCount = messages in the JSON",
-              n_messages == export["messageCount"] == len(export["messages"]),
-              f"{n_messages} / {export['messageCount']} / {len(export['messages'])}")
-        check("image rows = image attachments in the JSON", len(images) == len(listed), f"{len(images)} / {len(listed)}")
+            in_library = {row[0] for row in con.execute("SELECT id FROM messages WHERE chat_id = ?", (chat_id,))}
+            images = con.execute("SELECT * FROM images WHERE chat_id = ?", (chat_id,)).fetchall()
+            html = con.execute("SELECT file FROM html_exports WHERE chat_id = ?", (chat_id,)).fetchone()
+        # A chat can also hold messages and images from another folder, so the library may have more.
+        in_json = {int(m["id"]) for m in export["messages"]}
+        check("every message in the JSON is in the library, and messageCount agrees",
+              in_json <= in_library and export["messageCount"] == len(export["messages"]),
+              f"{len(in_json & in_library)} of {len(in_json)}; the library holds {len(in_library)} for this chat")
         missing = sorted({int(a["id"]) for a in listed} - {r["id"] for r in images})
+        check("every image attachment in the JSON is in the library", not missing,
+              f"{len(listed) - len(missing)} of {len(listed)}; the library holds {len(images)} for this chat")
         if missing:
             print(f"       attachment ids not imported: {missing}")
         no_file = [r["id"] for r in images if not library.image_file(r["export_dir"], r["file_path"]).is_file()]
@@ -65,7 +68,7 @@ def main() -> int:
         check("every file_path exists", not no_file, f"missing for ids {no_file}" if no_file else f"{len(images)} files")
         check("every thumb_path exists", not no_thumb, f"missing for ids {no_thumb}" if no_thumb else f"{len(images)} files")
         check("every image has a width and a height", all(r["width"] > 0 and r["height"] > 0 for r in images))
-        print(f"  HTML export found: {'yes' if images and images[0]['html_file'] else 'no'}")
+        print(f"  HTML export found: {'yes' if html else 'no'}")
 
     counts = library.counts()
     print(f"Library totals: {counts}")

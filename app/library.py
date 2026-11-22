@@ -22,9 +22,10 @@ CREATE TABLE IF NOT EXISTS chats (
     id          INTEGER PRIMARY KEY,   -- Discord channel id
     name        TEXT NOT NULL,
     kind        TEXT NOT NULL,         -- the exporter's channel type, e.g. DirectTextChat
-    export_dir  TEXT NOT NULL,         -- folder that holds the export files
+    export_dir  TEXT NOT NULL,         -- folder the chat was last imported from
     json_file   TEXT NOT NULL,         -- file name inside export_dir
-    html_file   TEXT                   -- file name inside export_dir; NULL without an HTML export
+    html_file   TEXT,                  -- an HTML export in that same folder; html_exports is what the app uses
+    server      TEXT                   -- the server's name, for a server channel; NULL for a direct or group chat
 );
 CREATE TABLE IF NOT EXISTS messages (
     id            INTEGER PRIMARY KEY, -- Discord message id
@@ -39,13 +40,21 @@ CREATE TABLE IF NOT EXISTS images (
     id            INTEGER PRIMARY KEY, -- Discord attachment id
     message_id    INTEGER NOT NULL REFERENCES messages(id),
     chat_id       INTEGER NOT NULL REFERENCES chats(id),
-    file_path     TEXT NOT NULL,       -- relative to the chat's export_dir, with forward slashes
+    file_path     TEXT NOT NULL,       -- relative to export_dir, with forward slashes
     file_name     TEXT NOT NULL,       -- the name it was posted under
     width         INTEGER NOT NULL,
     height        INTEGER NOT NULL,
     thumb_path    TEXT NOT NULL,       -- relative to the data directory
     embedding_row INTEGER,             -- row in embeddings.npy; NULL until embedded
-    ocr_text      TEXT                 -- text read from the image; NULL until read, '' if none
+    ocr_text      TEXT,                -- text read from the image; NULL until read, '' if none
+    export_dir    TEXT                 -- the folder this image's file is in: an export folder, or the fetch folder
+);
+-- A chat's images can come from more than one folder, and its HTML export from yet another.
+CREATE TABLE IF NOT EXISTS html_exports (
+    chat_id           INTEGER PRIMARY KEY, -- Discord channel id; the chat itself may arrive later
+    dir               TEXT NOT NULL,       -- folder that holds the page
+    file              TEXT NOT NULL,       -- file name inside dir
+    newest_message_id INTEGER              -- the last message the page holds; NULL when that could not be read
 );
 CREATE INDEX IF NOT EXISTS messages_by_time ON messages(timestamp_utc);
 CREATE INDEX IF NOT EXISTS images_by_message ON images(message_id);
@@ -83,7 +92,23 @@ class Library:
             # Write-ahead logging lets the app keep reading while an index run writes.
             con.execute("PRAGMA journal_mode = WAL")
             con.executescript(SCHEMA)
+            self._upgrade(con)
         return self
+
+    @staticmethod
+    def _upgrade(con: sqlite3.Connection) -> None:
+        """Bring a library made by an earlier version up to date. Each step runs once."""
+        def columns(table: str) -> set[str]:
+            return {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+
+        if "server" not in columns("chats"):
+            con.execute("ALTER TABLE chats ADD COLUMN server TEXT")
+        if "export_dir" not in columns("images"):
+            # Until v0.2 a chat's images all lived in the chat's one folder, beside its HTML export.
+            con.execute("ALTER TABLE images ADD COLUMN export_dir TEXT")
+            con.execute("UPDATE images SET export_dir = (SELECT export_dir FROM chats WHERE chats.id = images.chat_id)")
+            con.execute("INSERT OR IGNORE INTO html_exports (chat_id, dir, file) "
+                        "SELECT id, export_dir, html_file FROM chats WHERE html_file IS NOT NULL")
 
     @contextmanager
     def db(self) -> Iterator[sqlite3.Connection]:
@@ -101,8 +126,8 @@ class Library:
 
     @staticmethod
     def image_file(export_dir: str, file_path: str) -> Path:
-        """Where an image's original file is. `file_path` is relative to the export folder,
-        or absolute when the export kept its assets somewhere else."""
+        """Where an image's original file is. `file_path` is relative to the image's own
+        folder, or absolute when an export kept its assets somewhere else."""
         return Path(export_dir) / file_path
 
     def load_embeddings(self):

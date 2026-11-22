@@ -58,8 +58,10 @@ EXPORT_POLICY = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandb
 
 DETAILS = """
 SELECT i.id, i.width, i.height, i.file_name, i.message_id, i.chat_id,
-       m.author_name, m.timestamp_utc, m.content, c.name AS chat_name, c.html_file
+       m.author_name, m.timestamp_utc, m.content, c.name AS chat_name,
+       h.file AS html_file, h.newest_message_id
 FROM images i JOIN messages m ON m.id = i.message_id JOIN chats c ON c.id = i.chat_id
+     LEFT JOIN html_exports h ON h.chat_id = i.chat_id
 WHERE i.id IN ({marks})
 """
 
@@ -131,8 +133,7 @@ def create_app(library: Library, searcher: Searcher | None = None, load_model: b
     @app.get("/image/{image_id}")
     def image(image_id: int):
         with library.db() as con:
-            row = con.execute("SELECT i.file_path, c.export_dir FROM images i JOIN chats c ON c.id = i.chat_id"
-                              " WHERE i.id = ?", (image_id,)).fetchone()
+            row = con.execute("SELECT file_path, export_dir FROM images WHERE id = ?", (image_id,)).fetchone()
         path = Library.image_file(row["export_dir"], row["file_path"]) if row else None
         if path is None or not path.is_file():
             raise HTTPException(404)
@@ -143,11 +144,11 @@ def create_app(library: Library, searcher: Searcher | None = None, load_model: b
         """A file of a chat's export, for "Open in chat". Read-only, and confined to the folder
         the export is in: a path that leads anywhere else is answered as not found."""
         with library.db() as con:
-            row = con.execute("SELECT export_dir FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            row = con.execute("SELECT dir FROM html_exports WHERE chat_id = ?", (chat_id,)).fetchone()
         if row is None:
             raise HTTPException(404)
         try:
-            root = Path(row["export_dir"]).resolve()
+            root = Path(row["dir"]).resolve()
             target = (root / path).resolve()
         except (OSError, ValueError):
             raise HTTPException(404)
@@ -199,7 +200,8 @@ def describe(library: Library, ids: list[int]) -> list[dict]:
         if row is None:  # deleted between ranking and now
             continue
         chat_url = None
-        if row["html_file"]:
+        # The page is offered for the messages it holds: an image fetched since the export has no place in it.
+        if row["html_file"] and (row["newest_message_id"] is None or row["message_id"] <= row["newest_message_id"]):
             # File names contain spaces, brackets and non-ASCII letters, so they are URL-encoded.
             chat_url = (f"/export/{row['chat_id']}/{quote(row['html_file'])}"
                         f"#chatlog__message-container-{row['message_id']}")
