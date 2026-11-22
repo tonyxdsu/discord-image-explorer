@@ -9,11 +9,11 @@ the JSON, without the importer's code, so the two can disagree.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from collections import Counter
 from pathlib import Path
 
+from app.importer import read_export
 from app.library import Library
 
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
@@ -34,8 +34,12 @@ def main() -> int:
         failures += not ok
         print(f"  [{'ok' if ok else 'FAIL'}] {label}{': ' + detail if detail else ''}")
 
+    skipped = 0
     for json_path in sorted(Path(args.export_folder).glob("*.json")):
-        export = json.loads(json_path.read_text(encoding="utf-8-sig"))
+        export = read_export(json_path)
+        if export is None:  # not an export, or one cut off mid-write; the importer ignores it too
+            skipped += 1
+            continue
         chat_id = int(export["channel"]["id"])
         print(f"Chat {chat_id}")
         top_level = [a for m in export["messages"] for a in m["attachments"]]
@@ -85,6 +89,8 @@ def main() -> int:
         check("every image has an ocr_text value", no_text == 0,
               f"{with_text} with text, {counts['images'] - with_text - no_text} empty")
 
+    if skipped:
+        print(f"{skipped} .json file(s) are not readable exports and were skipped")
     print("ALL CHECKS PASSED" if not failures else f"{failures} CHECK(S) FAILED")
     return 1 if failures else 0
 

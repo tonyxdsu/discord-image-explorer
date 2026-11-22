@@ -2,10 +2,12 @@
 
     python -m app index <export folder> [--data-dir DIR]
     python -m app serve [--data-dir DIR] [--dev] [--browser | --no-window] [--port N]
+    python -m app listing <recording.har> <export folder> [--no-download]
 
 `index` imports every DiscordChatExporter JSON export in a folder, then embeds and reads the
 images. `serve` opens the app in its own window; `--browser` and `--no-window` are for
-development. Heavy imports (torch, the web server, the window) happen inside the commands, so
+development. `listing` writes such a folder from a recording of Discord's own image search,
+for `index` to read. Heavy imports (torch, the web server, the window) happen inside the commands, so
 `--help` and argument errors answer at once.
 """
 from __future__ import annotations
@@ -52,6 +54,18 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--port", type=int, default=DEFAULT_PORT, help="preferred port on 127.0.0.1 (default: %(default)s)")
     serve.set_defaults(run=run_serve)
 
+    listing = commands.add_parser(
+        "listing", help="write an export folder from a recording of Discord's own image search",
+        description="Reads the result pages of a has:image search from a HAR file (saved from the Network tab "
+                    "of the developer tools while paging through the results), downloads the image files they "
+                    "list from Discord's file servers, and writes a folder that `index` can read. No login is "
+                    "used. Download links last less than a day, so run this soon after recording.")
+    listing.add_argument("recording", help="the HAR file")
+    listing.add_argument("export_folder", help="folder to write into; created if missing")
+    listing.add_argument("--no-download", action="store_true",
+                         help="write the export without fetching the image files")
+    listing.set_defaults(run=run_listing)
+
     args = parser.parse_args(argv)
     return args.run(args)
 
@@ -81,6 +95,39 @@ def run_index(args: argparse.Namespace) -> int:
     counts = library.counts()
     print(f"Library: {counts['images']} images from {counts['chats']} chat(s), {counts['embedded']} embedded, "
           f"{counts['ocr_done']} read for text, in {library.dir} ({time.perf_counter() - started:.1f} s)")
+    return 0
+
+
+def run_listing(args: argparse.Namespace) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
+    from .listing import read_har, write_listing
+
+    try:
+        recording = read_har(Path(args.recording))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"Not a readable HAR recording: {args.recording} ({type(error).__name__})", file=sys.stderr)
+        return 2
+    if recording.with_login:
+        print(f"WARNING: this recording contains your Discord login ({recording.with_login} requests carry it). "
+              "It is not used or copied here, but anyone who gets the file can use your account. Delete the "
+              'file when this is done, and save future recordings with the default "sanitized" export.',
+              file=sys.stderr)
+    if recording.server_pages:
+        print(f"{recording.server_pages} result page(s) of a server-wide search were skipped: "
+              "only direct and group chats are read so far.", file=sys.stderr)
+    if recording.unreadable:
+        print(f"{recording.unreadable} search response(s) had failed or were saved without their content.",
+              file=sys.stderr)
+    if not recording.pages:
+        print(f"No image-search result pages found in {args.recording}", file=sys.stderr)
+        return 1
+    try:
+        write_listing(recording.pages, Path(args.export_folder), download=not args.no_download, report=print)
+    except KeyboardInterrupt:
+        print("Stopped. Files already fetched are kept; run the same command to continue.", file=sys.stderr)
+        return 130
+    print(f"Written to {args.export_folder}. To add it to the library: python -m app index <that folder>")
     return 0
 
 
