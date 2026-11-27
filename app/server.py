@@ -108,13 +108,15 @@ def create_app(library: Library, searcher: Searcher | None = None, load_model: b
 
     @app.get("/api/chats")
     def chats():
-        """The chats that hold images, the most recently active first, for the chat filter."""
+        """The chats that hold images, the most recently active first, for the sidebar. `name` is
+        how the page names a chat everywhere else; `channel` and `server` are its two parts."""
         with library.db() as con:
             found = con.execute(
                 "SELECT c.id, c.name, c.server, COUNT(i.id) AS images, MAX(m.timestamp_utc) AS newest FROM chats c"
                 " JOIN images i ON i.chat_id = c.id JOIN messages m ON m.id = i.message_id"
                 " GROUP BY c.id ORDER BY newest DESC, c.id").fetchall()
-        return {"chats": [{"id": str(row["id"]), "name": chat_name(row), "images": row["images"]} for row in found]}
+        return {"chats": [{"id": str(row["id"]), "name": chat_name(row), "channel": row["name"],
+                           "server": row["server"], "images": row["images"]} for row in found]}
 
     @app.get("/api/images")
     def images(q: str = "", offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200), chat: str = ""):

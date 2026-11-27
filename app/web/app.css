@@ -103,28 +103,18 @@ button { font: inherit; color: inherit; }
 }
 .search input::placeholder { color: var(--muted); }
 
-/* The chat filter sits against the search box, on its left. */
-.chats {
+/* Which chat the timeline and the search are narrowed to, at the left end of the bar. */
+.where {
   grid-column: 1;
-  justify-self: end;
-  appearance: none;
-  height: 46px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   min-width: 0;
-  max-width: min(100%, 280px);
-  padding: 0 40px 0 18px;
-  border: 0;
-  border-radius: 23px;
-  background: var(--raised) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a9fa8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 14px center / 16px;
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  transition: background-color .12s, box-shadow .12s;
+  margin: 0;
+  white-space: nowrap;
 }
-.chats:hover { background-color: var(--raised-hover); }
-.chats:focus-visible { outline: 0; box-shadow: 0 0 0 1.5px rgb(138 180 248 / 40%); }
-.chats option { background: var(--raised); color: var(--text); }
+.where .name { overflow: hidden; text-overflow: ellipsis; font-size: 16px; font-weight: 600; }
+.where .detail { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px; }
 
 .status {
   grid-column: 3;
@@ -138,6 +128,98 @@ button { font: inherit; color: inherit; }
   font-variant-numeric: tabular-nums;
 }
 .status.problem { color: #f2b8b5; }
+
+/* ------------------------------------------------------------------ the sidebar */
+
+/* A column fixed to the left edge. The page beside it still scrolls with the window, so the
+   body makes room for it: --side is its width, and 0 while the library is empty. */
+body { padding-left: var(--side, 0px); }
+body.side-open { --side: 264px; }
+body.side-folded { --side: 68px; }
+
+.sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  width: var(--side);
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+.side-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 70px;  /* the bar's height, so the two line up */
+  padding: 0 18px;
+}
+.side-title { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+
+.chat-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0 10px 16px;
+  overflow-y: auto;
+  list-style: none;
+}
+.chat {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+}
+.chat:hover { background: var(--raised); color: var(--text); }
+.chat[aria-current="true"] { background: var(--raised-hover); color: var(--text); }
+.chat[aria-current="true"]::before {  /* a mark on the sidebar's edge, as Discord shows the chosen server */
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--text);
+}
+.chat:focus-visible { outline-offset: -2px; }
+.chat .lines { flex: 1; display: grid; min-width: 0; }
+.chat .name, .chat .detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat .name { font-size: 14px; font-weight: 500; }
+.chat .detail { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* A drawn mark in place of an avatar: the chat's initial on a colour of its own. A server
+   channel's is squared off, a direct or group chat's is round. */
+.avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: hsl(var(--hue, 220) 38% 38%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+.avatar.server { border-radius: 12px; }
+.avatar.all { background: var(--raised-hover); color: var(--text); }
+.chat[aria-current="true"] .avatar.all { background: var(--accent); color: #0b1b33; }
+
+body.side-folded .side-top { justify-content: center; padding: 0; }
+body.side-folded .side-title, body.side-folded .chat .lines { display: none; }
+body.side-folded .chat { justify-content: center; padding: 7px 0; }
 
 /* ------------------------------------------------------------------ the grid */
 
@@ -321,6 +403,7 @@ main > section:first-child .month { margin-top: 6px; }
 
 @media (max-width: 860px) {
   .bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .where { grid-column: 1 / -1; }
   .search { grid-column: 1; }
   .status { grid-column: 2; }
   .viewer { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }

@@ -210,7 +210,7 @@ def test_chats_are_listed_most_recently_active_first_and_narrow_the_images(clien
 
     chats = client.get("/api/chats").json()["chats"]
     assert [(chat["id"], chat["images"]) for chat in chats] == [(str(other), 1), (str(sample.export.channel_id), N_IMAGES)]
-    assert chats[0]["name"] == "someone_else"
+    assert (chats[0]["name"], chats[0]["channel"], chats[0]["server"]) == ("someone_else", "someone_else", None)
     assert client.get("/api/images").json()["total"] == N_IMAGES + 1
     narrowed = client.get(f"/api/images?chat={other}").json()
     assert narrowed["total"] == 1 and narrowed["images"][0]["chat"] == "someone_else"
@@ -219,5 +219,6 @@ def test_chats_are_listed_most_recently_active_first_and_narrow_the_images(clien
 
     with indexed.db() as con:   # a server channel is named with its server
         con.execute("UPDATE chats SET server = 'A Server' WHERE id = ?", (other,))
-    assert client.get("/api/chats").json()["chats"][0]["name"] == "A Server / someone_else"
+    listed = client.get("/api/chats").json()["chats"][0]
+    assert (listed["name"], listed["channel"], listed["server"]) == ("A Server / someone_else", "someone_else", "A Server")
     assert client.get(f"/api/images?chat={other}").json()["images"][0]["chat"] == "A Server / someone_else"

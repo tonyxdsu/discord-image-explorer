@@ -11,7 +11,7 @@ const DEV = new URLSearchParams(location.search).get("dev") === "1";  // shows t
 const byId = (id) => document.getElementById(id);
 const el = {
   bar: document.querySelector(".bar"), query: byId("query"), clear: byId("clear"), status: byId("status"),
-  chats: byId("chats"),
+  side: byId("sidebar"), chats: byId("chats"), fold: byId("fold"), where: byId("where"), allMark: byId("all-mark"),
   results: byId("results"), more: byId("more"), empty: byId("empty"),
   viewer: byId("viewer"), stage: byId("stage"), large: byId("large"),
   close: byId("close"), previous: byId("previous"), next: byId("next"),
@@ -22,6 +22,7 @@ const el = {
 const state = {
   query: "",          // the query whose results are on screen; "" is the timeline
   chat: "",           // the chat the results are narrowed to; "" is every chat. Lasts until the app is closed
+  chats: [],          // the library's chats that hold images, the most recently active first
   items: [],          // the images loaded so far, in the order shown
   seen: new Set(),    // their ids
   total: 0,           // how many results the server has for this query
@@ -329,23 +330,107 @@ el.query.addEventListener("input", () => {
   typingTimer = setTimeout(searchNow, el.query.value.trim() === "" ? 0 : TYPING_PAUSE_MS);
 });
 
-// The chat filter: "All chats", then each chat with its image count, the most recently active
-// first. It is shown once the library holds more than one chat.
+// ------------------------------------------------------------------ the sidebar
+
+// The sidebar lists the library's chats, the most recently active first, with "All chats"
+// above them once there is more than one. Choosing a row narrows the timeline and the search
+// to that chat. Folded, it shows each chat's mark only, and the bar still names the chat.
 async function loadChats() {
-  let chats;
   try {
-    chats = (await (await fetch("/api/chats")).json()).chats;
+    state.chats = (await (await fetch("/api/chats")).json()).chats;
   } catch (error) {
-    return;  // the filter is a convenience; the page works without it
+    return;  // the sidebar is a convenience; the page works without it
   }
-  const option = (value, text) => Object.assign(document.createElement("option"), { value, textContent: text });
-  el.chats.replaceChildren(option("", "All chats"),
-    ...chats.map((chat) => option(chat.id, `${chat.name} (${chat.images.toLocaleString()})`)));
-  el.chats.hidden = chats.length < 2;
+  const rows = state.chats.map((chat) => chatRow(chat));
+  if (state.chats.length > 1) rows.unshift(chatRow(null));
+  el.chats.replaceChildren(...rows);
+  el.side.hidden = el.where.hidden = state.chats.length === 0;
+  showChosenChat();
+  foldSidebar();
 }
 
-el.chats.addEventListener("change", () => {
-  state.chat = el.chats.value;
+// What a row and the bar say about a chat. `null` is every chat together.
+function describeChat(chat) {
+  const images = (count) => `${count.toLocaleString()} ${count === 1 ? "image" : "images"}`;
+  if (!chat) {
+    const total = state.chats.reduce((sum, each) => sum + each.images, 0);
+    return { name: "All chats", detail: `${state.chats.length} chats`, images: images(total) };
+  }
+  return { name: chat.server ? `# ${chat.channel}` : chat.channel, detail: chat.server || "", images: images(chat.images) };
+}
+
+function chatRow(chat) {
+  const said = describeChat(chat);
+  const mark = document.createElement("span");
+  mark.className = "avatar";
+  if (chat) {
+    // The initial of the server, or of the chat itself, on a colour worked out from the id.
+    const letter = [...(chat.server || chat.channel)].find((each) => /[\p{L}\p{N}]/u.test(each));
+    mark.textContent = letter ? letter.toUpperCase() : "#";
+    // A server's channels share its colour. Multiplying by 137 puts ids that are close
+    // together far apart on the colour wheel.
+    const mixed = [...(chat.server || chat.id)].reduce((sum, each) => (sum * 31 + each.codePointAt(0)) % 3600, 7);
+    mark.style.setProperty("--hue", (mixed * 137) % 360);
+    mark.classList.toggle("server", Boolean(chat.server));
+  } else {
+    mark.classList.add("all");
+    mark.append(el.allMark.content.cloneNode(true));
+  }
+  const line = (className, text) => Object.assign(document.createElement("span"), { className, textContent: text });
+  const lines = line("lines", "");
+  lines.append(line("name", said.name), line("detail", [said.detail, said.images].filter(Boolean).join(" · ")));
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "chat";
+  button.dataset.chat = chat ? chat.id : "";
+  button.title = [said.name, said.detail].filter(Boolean).join(" · ");  // read when the sidebar is folded
+  button.append(mark, lines);
+  const row = document.createElement("li");
+  row.append(button);
+  return row;
+}
+
+// The chat the results are narrowed to. A library of one chat is always showing that chat.
+function chosenChat() {
+  return state.chats.length === 1 ? state.chats[0] : state.chats.find((chat) => chat.id === state.chat) || null;
+}
+
+function showChosenChat() {
+  const chosen = chosenChat();
+  for (const button of el.chats.querySelectorAll(".chat")) {
+    button.setAttribute("aria-current", String(button.dataset.chat === (chosen ? chosen.id : "")));
+  }
+  const said = describeChat(chosen);
+  el.where.querySelector(".name").textContent = said.name;
+  el.where.querySelector(".detail").textContent = said.detail;
+  document.title = chosen ? `${said.name} - Discord Image Explorer` : "Discord Image Explorer";
+}
+
+// Open by default once there is more than one chat to choose from. The button's last use
+// outlasts that default for as long as the web engine keeps what the page stores.
+function foldSidebar(choice) {
+  try {
+    if (choice) localStorage.setItem("sidebar", choice);
+    else choice = localStorage.getItem("sidebar");
+  } catch (error) { /* storage is off: the default applies */ }
+  const folded = choice ? choice === "folded" : state.chats.length < 2 || window.innerWidth < 900;
+  const shown = state.chats.length > 0;
+  document.body.classList.toggle("side-open", shown && !folded);
+  document.body.classList.toggle("side-folded", shown && folded);
+  el.fold.setAttribute("aria-expanded", String(!folded));
+  el.fold.title = folded ? "Show chat names" : "Hide chat names";
+  el.fold.setAttribute("aria-label", el.fold.title);
+}
+
+el.fold.addEventListener("click", () => {
+  foldSidebar(document.body.classList.contains("side-folded") ? "open" : "folded");
+});
+
+el.chats.addEventListener("click", (event) => {
+  const clicked = event.target.closest(".chat");
+  if (!clicked || clicked.dataset.chat === state.chat) return;
+  state.chat = clicked.dataset.chat;
+  showChosenChat();
   searchNow();
 });
 
