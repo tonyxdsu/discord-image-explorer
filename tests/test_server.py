@@ -44,7 +44,7 @@ def test_page_and_its_files(client):
 
 def test_status(client, loading):
     assert client.get("/api/status").json() == {
-        "version": "0.1.0", "images": N_IMAGES, "embedded": N_IMAGES, "model": "ready", "error": None}
+        "version": "0.2.0", "images": N_IMAGES, "embedded": N_IMAGES, "model": "ready", "error": None}
     assert loading.get("/api/status").json()["model"] == "loading"
 
 
