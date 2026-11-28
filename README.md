@@ -33,7 +33,7 @@ image, so a description is enough.
    and only the 10 best text matches get one; the two rankings are merged by rank. Left to
    vote freely, the text reader cost a fifth of the ranking quality.
 
-A search over 100,000 images takes about 360 ms, most of it spent matching words in step 3.
+A search over 10,000 images takes about 20 ms.
 
 That recipe was chosen by a benchmark, in [`eval/`](eval/): 408 game screenshots, 190 searches
 in seven categories, and 13 models.
@@ -69,8 +69,8 @@ You need Windows, an NVIDIA GPU, and Python 3.11 with a CUDA build of PyTorch.
 1. **Install.** In this folder: `pip install -e .`
 2. **Export a chat** with [DiscordChatExporter](https://github.com/Tyrrrz/DiscordChatExporter), as **JSON** with **"Download assets" on**, into
    a folder such as `D:\Discord\exports`. Several chats can share the folder.
-3. **Index the folder.** The first run downloads the search model (2.6 GB); after that, expect
-   about half a second per image.
+3. **Index the folder.** The first run downloads the search model (2.6 GB). After that, a chat
+   of 1,000 images takes about 6 minutes, nearly all of it reading the text in them.
    ```
    python -m app index "D:\Discord\exports" --data-dir "D:\Discord\library"
    ```
@@ -81,14 +81,3 @@ You need Windows, an NVIDIA GPU, and Python 3.11 with a CUDA build of PyTorch.
 5. **Search.** With an empty box you see every image, newest first. Type, and the results
    follow about a quarter of a second after you stop. Click an image to see it large, with who
    posted it, when, and the message it came with. The sidebar narrows everything to one chat.
-
-Good to know:
-
-- **Newer images:** export again into the same folder, run step 3, and restart the app. Only
-  new images are worked on, and Ctrl+C keeps what is finished.
-- **"Open in chat"** shows the conversation around an image, in a second window. It needs an
-  HTML export of the same chat in the same folder, also with "Download assets" on.
-- **Keep the exporter's file names,** and put the files directly in the folder: subfolders are
-  not searched, and an HTML export is matched to its chat by the id that ends its name.
-- **The library** (database, index, thumbnails, a log) lives in the folder `--data-dir` names,
-  outside this repository. Without it, `%LOCALAPPDATA%\DiscordImageExplorer` is used.
