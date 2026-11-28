@@ -2,9 +2,10 @@
 chats around it so the sidebar has something to list.
 
     python -m tools.stage_demo <output folder> [--base <export.json>] [--dated <folder>] [--spread <folder>]
-                               [--also CHANNEL=<folder>[@YYYY-MM]] [--direct NAME[=COUNT]]
-                               [--copy NAME=<export.json>]
-                               [--server NAME] [--channel NAME] [--seed N]
+                               [--also CHANNEL=<folder or image>[@YYYY-MM[-DD]]] [--blanks CHANNEL=COUNT]
+                               [--direct NAME[=COUNT]] [--copy NAME=<export.json>] [--drop FILE]
+                               [--move FILE=YYYY-MM-DDTHH:MM+HH:MM]
+                               [--blanks-before YYYY-MM] [--server NAME] [--channel NAME] [--seed N]
     python -m app index <output folder> --data-dir <a data folder of its own>
 
 For pictures of the app that other people will see. Each added image is posted as an attachment
@@ -15,11 +16,17 @@ by a made-up person:
   --spread  in the main channel, at a made-up time. The images are shared out over the months
             the chat covers by each month's length, with at least six in every month while
             there are enough;
-  --also    in another channel of the same server, spread over the same months, or all in the
-            one month named after an @;
+  --also    in another channel of the same server, or in the main channel when it names that,
+            spread over the same months, or all in the one month or day named after an @ (not
+            after the main channel's newest image, so that channel stays first in the sidebar). It
+            takes a folder or one image, and entries that name the same channel add to it;
+  --blanks  COUNT blank images in a channel of the server, spread over the year before
+            --blanks-before, so they stay below its real ones;
   --direct  a direct chat with NAME, holding COUNT blank images from years back (default 1).
             A chat needs an image to be listed, and old blank ones stay at the far end of the
-            timeline.
+            timeline. The sidebar lists the direct chats in the order they are given here.
+
+Every blank image is dated before --blanks-before (default 2020-03).
 
 With --base the main channel starts as a copy of a real DiscordChatExporter JSON export: its
 messages and the image files they list, under the server and channel name given here and ids of
@@ -33,6 +40,16 @@ and --spread it is left out.
 --copy adds a copy of another real export as a chat called NAME, in the same way: its messages
 and listed image files, with ids of its own. In a direct chat, the person the chat was named
 after is renamed too, as author and where mentioned. Message text is left as it is.
+
+--drop leaves an image out of the demo. For a copied export, FILE is the name the file has in
+the export's _Files folder: the file is not copied and its message loses that attachment. For an
+added image, it is the image's own file name: it is posted and then taken out again, so the
+other added images keep the times, people and words they had with it.
+
+--move gives the message that holds an image of a copied export a new time, written with its
+UTC offset (`2026-08-01T20:12-07:00`). FILE is the name it was posted under or its name in the
+_Files folder. The main channel's span for --spread is taken before the move, so the move
+changes nothing else.
 """
 from __future__ import annotations
 
@@ -106,6 +123,17 @@ class Chat:
                 "attachments": [{"id": str(attachment_id), "url": self.save(name, content, url), "fileName": name, "fileSizeBytes": size}],
                 "embeds": [], "stickers": [], "reactions": [], "mentions": [], "inlineEmojis": []}
 
+    def unpost(self, posts: list[dict], drop: set[str]) -> list[dict]:
+        """`posts` without those whose image is named in `drop`, whose saved files are deleted."""
+        kept = []
+        for post in posts:
+            attachment = post["attachments"][0]
+            if attachment["fileName"].lower() in drop:
+                (self.assets / attachment["url"].rpartition("\\")[2]).unlink()
+            else:
+                kept.append(post)
+        return kept
+
     def write(self, guild: dict, channel: dict, messages: list[dict], exported_at: str | None = None) -> None:
         newest = datetime.fromisoformat(messages[-1]["timestamp"]) if messages else datetime(2026, 11, 20, tzinfo=timezone.utc)
         export = {
@@ -125,12 +153,20 @@ def main() -> None:
     parser.add_argument("--base", help="a DiscordChatExporter JSON export to copy and rename")
     parser.add_argument("--dated", action="append", default=[], metavar="FOLDER", help="images posted on their own dates")
     parser.add_argument("--spread", action="append", default=[], metavar="FOLDER", help="images spread over the chat's months")
-    parser.add_argument("--also", action="append", default=[], metavar="CHANNEL=FOLDER[@YYYY-MM]",
-                        help="another channel of the same server, holding that folder's images, in that month if one is given")
+    parser.add_argument("--also", action="append", default=[], metavar="CHANNEL=PATH[@YYYY-MM[-DD]]",
+                        help="a channel of the same server, holding that folder's images or that image, in that month or day if one is given")
+    parser.add_argument("--blanks", action="append", default=[], metavar="CHANNEL=COUNT",
+                        help="COUNT blank images in a channel of the server, older than its other images")
+    parser.add_argument("--drop", action="append", default=[], metavar="FILE",
+                        help="an image to leave out: its name in a copied export's _Files folder, or an added image's file name")
     parser.add_argument("--copy", action="append", default=[], metavar="NAME=EXPORT.JSON",
                         help="a copy of another DiscordChatExporter JSON export, as a chat called NAME")
     parser.add_argument("--direct", action="append", default=[], metavar="NAME[=COUNT]",
                         help="a direct chat with NAME, holding COUNT blank images from years back (default 1)")
+    parser.add_argument("--blanks-before", default="2020-03", metavar="YYYY-MM",
+                        help="every blank image is dated before this month (default: %(default)s)")
+    parser.add_argument("--move", action="append", default=[], metavar="FILE=YYYY-MM-DDTHH:MM+HH:MM",
+                        help="a new time for the message holding that image of a copied export")
     parser.add_argument("--server", default="Raid Night", help="the server's name in the demo (default: %(default)s)")
     parser.add_argument("--channel", default="general", help="the main channel's name in the demo (default: %(default)s)")
     parser.add_argument("--seed", type=int, default=1, help="the same seed gives the same demo (default: %(default)s)")
@@ -148,7 +184,7 @@ def main() -> None:
     if args.base:
         base = json.loads(Path(args.base).read_text(encoding="utf-8-sig"))
         messages = base["messages"]
-        copied = copy_listed_images(messages, Path(args.base).parent, chat.assets)
+        copied = copy_listed_images(messages, Path(args.base).parent, chat.assets, {name.lower() for name in args.drop})
     chat.used = {int(m["id"]) for m in messages} | {int(a["id"]) for m in messages for a in attachments_of(m)}
     with_images = [datetime.fromisoformat(m["timestamp"]) for m in messages if any(is_image(a) for a in attachments_of(m))]
     zone = with_images[-1].tzinfo if with_images else timezone.utc
@@ -161,50 +197,80 @@ def main() -> None:
     rng.shuffle(to_spread)
     spread = list(zip(spread_over(len(to_spread), first, last, rng), to_spread))
 
+    blank = io.BytesIO()
+    Image.new("RGB", (1280, 720), BLANK).save(blank, "PNG")
+    also: dict[str, list[tuple[list[Path], datetime, datetime]]] = {}
+    for entry in args.also:
+        name, _, path = entry.partition("=")
+        begin, end = first, last
+        if re.fullmatch(r".+@\d{4}-\d{2}(-\d{2})?", path):
+            path, _, when = path.rpartition("@")
+            day = len(when) > 7
+            begin = datetime.strptime(when, "%Y-%m-%d" if day else "%Y-%m").replace(tzinfo=zone)
+            following = begin.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1 if day else 32)
+            end = min(last, following if day else following.replace(day=1))
+        files = images_in(path) if Path(path).is_dir() else [Path(path)]
+        also.setdefault(name, []).append((files, begin, end))
+    blanks = {name: int(count) for name, _, count in (entry.partition("=") for entry in args.blanks)}
+    blanks_before = datetime.strptime(args.blanks_before, "%Y-%m").replace(tzinfo=zone)
+    if args.channel in blanks:
+        sys.exit("--blanks is for the server's other channels, not the main one.")
+
     added = [chat.post(moment, PEOPLE[0], path.name, path) for moment, path in dated]
     added += [chat.post(moment, rng.choice(PEOPLE[1:]), path.name, path) for moment, path in spread]
+    added += post_also(chat, also.pop(args.channel, []), rng)
+    dropped = len(added)
+    added = chat.unpost(added, {name.lower() for name in args.drop})
+    dated = [(moment, path) for moment, path in dated if path.name.lower() not in {name.lower() for name in args.drop}]
+    spread = [(moment, path) for moment, path in spread if path.name.lower() not in {name.lower() for name in args.drop}]
+    dropped -= len(added)
+    moves = {name.lower(): when for name, _, when in (entry.rpartition("=") for entry in args.move)}
+    moved = move_messages(messages, moves)
     messages = sorted(messages + added, key=lambda m: datetime.fromisoformat(m["timestamp"]))  # stable: the copy keeps its order
-    if args.base or args.dated or args.spread:
+    if args.base or added:
         chat.write(server, {**in_server, "name": args.channel}, messages, base.get("exportedAt"))
         by_month: dict[str, int] = {}
         for moment, _ in spread:
             by_month[moment.strftime("%Y-%m")] = by_month.get(moment.strftime("%Y-%m"), 0) + 1
-        print(f"#{args.channel}: {len(messages) - len(added)} messages copied, with {copied} image files")
+        print(f"#{args.channel}: {len(messages) - len(added)} messages copied, with {copied} image files"
+              + (f"; {dropped} added image(s) left out" if dropped else "") + (f"; {moved} message(s) moved" if moved else ""))
         print(f"  {len(dated)} images posted on their own dates"
               + (f", {min(m for m, _ in dated):%Y-%m} to {max(m for m, _ in dated):%Y-%m}" if dated else ""))
         print(f"  {len(spread)} images spread over the chat: " + ", ".join(f"{month} {count}" for month, count in sorted(by_month.items())))
+        if len(added) > len(dated) + len(spread):
+            print(f"  {len(added) - len(dated) - len(spread)} images added with --also: "
+                  + ", ".join(post["timestamp"][:10] for post in added[len(dated) + len(spread):]))
     else:
         shutil.rmtree(chat.assets)  # no main channel was asked for
 
     # Other channels of the same server.
-    for number, entry in enumerate(args.also, start=1):
-        name, _, folder = entry.partition("=")
-        begin, end = first, last
-        if re.fullmatch(r".+@\d{4}-\d{2}", folder):
-            folder, _, month = folder.rpartition("@")
-            begin = max(first, datetime.strptime(month, "%Y-%m").replace(tzinfo=zone))
-            end = min(last, (begin.replace(day=1) + timedelta(days=32)).replace(day=1, hour=0, minute=0, second=0, microsecond=0))
+    for number, name in enumerate(dict.fromkeys([*also, *blanks]), start=1):
         other = Chat(out, f"{args.server} - Text Channels - {name}", CHANNEL_ID + number, rng)
-        files = images_in(folder)
-        posts = [other.post(moment, rng.choice(PEOPLE), path.name, path)
-                 for moment, path in zip(sorted(spread_over(len(files), begin, end, rng)), files)]
+        posts = post_also(other, also.get(name, []), rng)
+        posts += [other.post(moment, rng.choice(PEOPLE), "image.png", blank.getvalue())
+                  for moment in spread_over(blanks.get(name, 0), blanks_before - timedelta(days=366), blanks_before - timedelta(days=1), rng)]
+        posts = other.unpost(posts, {name.lower() for name in args.drop})
+        posts.sort(key=lambda post: post["timestamp"])
         other.write(server, {**in_server, "name": name}, posts)
-        print(f"#{name}: {len(posts)} images")
+        print(f"#{name}: {len(posts)} images ({blanks.get(name, 0)} blank), "
+              + ", ".join(post["timestamp"][:10] for post in posts if post["attachments"][0]["fileName"] != "image.png"))
 
-    # Direct chats, each with blank images from years back.
-    blank = io.BytesIO()
-    Image.new("RGB", (1280, 720), BLANK).save(blank, "PNG")
+    # Direct chats, each with blank images from years back. Each one's newest image is older
+    # than the one before it, so the sidebar lists them in the order given.
+    newest = blanks_before.replace(hour=20)
     for number, entry in enumerate(args.direct, start=1):
         name, _, count = entry.partition("=")
         direct = Chat(out, f"Direct Messages - Private - {name}", CHANNEL_ID + 100 + number, rng)
-        moment = datetime(2019, 1, 1, 20, 0, tzinfo=zone) + timedelta(days=rng.uniform(0, 1000))
-        posts = []
-        for _ in range(int(count or 1)):
-            posts.append(direct.post(moment, name, "image.png", blank.getvalue()))
-            moment += timedelta(hours=rng.uniform(2, 90))
+        newest -= timedelta(days=rng.uniform(10, 40))
+        moments, moment, total = [], newest, int(count or 1)
+        gap = min(46.0, 400 * 24 / total)  # hours between posts on average: a chat spans 400 days at most, so it stays old
+        for _ in range(total):
+            moments.append(moment)
+            moment -= timedelta(hours=rng.uniform(0.05 * gap, 1.95 * gap))
+        posts = [direct.post(moment, name, "image.png", blank.getvalue()) for moment in reversed(moments)]
         direct.write({"id": "0", "name": "Direct Messages", "iconUrl": ""},
                      {"type": "DirectTextChat", "categoryId": "0", "category": "Private", "name": name}, posts)
-        print(f"{name}: {len(posts)} blank images, {posts[0]['timestamp'][:7]}")
+        print(f"{name}: {len(posts)} blank images, {posts[0]['timestamp'][:7]} to {posts[-1]['timestamp'][:7]}")
 
     # Copies of other real exports, under new names.
     for number, entry in enumerate(args.copy, start=1):
@@ -213,15 +279,18 @@ def main() -> None:
         is_direct = str(export["channel"].get("type") or "").startswith("Direct")
         copy = Chat(out, f"Direct Messages - Private - {name}" if is_direct else f"{args.server} - Text Channels - {name}",
                     CHANNEL_ID + 200 + number, rng)
-        files = copy_listed_images(export["messages"], Path(source).parent, copy.assets)
+        files = copy_listed_images(export["messages"], Path(source).parent, copy.assets, {name.lower() for name in args.drop})
         renamed = rename_person(export["messages"], str(export["channel"].get("name") or ""), name) if is_direct else 0
+        moved = move_messages(export["messages"], moves)
+        export["messages"].sort(key=lambda m: datetime.fromisoformat(m["timestamp"]))
         if is_direct:
             copy.write({"id": "0", "name": "Direct Messages", "iconUrl": ""},
                        {"type": export["channel"]["type"], "categoryId": "0", "category": "Private", "name": name},
                        export["messages"], export.get("exportedAt"))
         else:
             copy.write(server, {**in_server, "name": name}, export["messages"], export.get("exportedAt"))
-        print(f"{name}: {len(export['messages'])} messages copied, with {files} image files; {renamed} person renamed with the chat")
+        print(f"{name}: {len(export['messages'])} messages copied, with {files} image files; {renamed} person renamed with the chat"
+              + (f"; {moved} message(s) moved" if moved else ""))
     print(f"Written to {out}")
 
 
@@ -234,11 +303,23 @@ def is_image(attachment: dict) -> bool:
     return Path(attachment.get("fileName") or "").suffix.lower() in SUFFIXES and "://" not in (attachment.get("url") or "")
 
 
-def copy_listed_images(messages: list[dict], base_dir: Path, assets: Path) -> int:
+def post_also(chat: Chat, batches: list[tuple[list[Path], datetime, datetime]], rng: random.Random) -> list[dict]:
+    """Post each batch of --also images in its own span of time, by made-up people."""
+    return [chat.post(moment, rng.choice(PEOPLE), path.name, path)
+            for files, begin, end in batches
+            for moment, path in zip(sorted(spread_over(len(files), begin, end, rng)), files)]
+
+
+def copy_listed_images(messages: list[dict], base_dir: Path, assets: Path, drop: set[str] = frozenset()) -> int:
     """Copy the image files the messages list into `assets` and point each attachment at its copy.
-    Other attachments are pointed there too, without their files, as the importer skips them."""
+    Other attachments are pointed there too, without their files, as the importer skips them.
+    An attachment whose file is named in `drop` is taken off its message."""
     copied = 0
     for message in messages:
+        for holder in (message, message.get("forwardedMessage") or {}):
+            if holder.get("attachments"):
+                holder["attachments"] = [a for a in holder["attachments"]
+                                         if "://" in (a.get("url") or "") or Path((a.get("url") or "").replace("\\", "/")).name.lower() not in drop]
         for attachment in attachments_of(message):
             url = attachment.get("url") or ""
             if "://" in url:
@@ -249,6 +330,22 @@ def copy_listed_images(messages: list[dict], base_dir: Path, assets: Path) -> in
                 shutil.copy2(source, assets / source.name)
                 copied += 1
     return copied
+
+
+def move_messages(messages: list[dict], moves: dict[str, str]) -> int:
+    """Give each message holding an image named in `moves` (by its posted or saved name) that
+    time. Returns how many messages were moved."""
+    moved = 0
+    for message in messages:
+        for attachment in attachments_of(message):
+            names = {str(attachment.get("fileName") or "").lower(),
+                     Path(str(attachment.get("url") or "").replace("\\", "/")).name.lower()}
+            when = next((moves[name] for name in names if name in moves), None)
+            if when:
+                message["timestamp"] = datetime.fromisoformat(when).isoformat(timespec="milliseconds")
+                moved += 1
+                break
+    return moved
 
 
 def rename_person(messages: list[dict], old: str, new: str) -> int:
